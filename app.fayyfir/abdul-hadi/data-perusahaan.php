@@ -658,6 +658,10 @@ $tipes_json = json_encode($all_tipes);
               <span class="material-symbols-outlined text-sm">person</span>
               <span class="text-base">Team</span>
             </a>
+            <a href="data-staff" class="flex items-center space-x-2 text-gray-300 hover:text-white px-3 py-2">
+              <span class="material-symbols-outlined text-sm">badge</span>
+              <span class="text-base">Data Staff</span>
+            </a>
 
             <!-- Petani / Supplier -->
             <div>

@@ -697,6 +697,11 @@ $tipe_map = ['pt' => 'PT / CV', 'personal' => 'Personal', 'lainnya' => 'Lainnya'
                 </a>
               </div>
             </div>
+
+            <a href="data-staff" class="flex items-center space-x-2 text-gray-300 hover:text-white px-3 py-2">
+              <span class="material-symbols-outlined text-sm">badge</span>
+              <span class="text-base">Data Staff</span>
+            </a>
           <?php endif; ?>
 
           <!-- Kembali ke Utama -->
