@@ -350,6 +350,49 @@ if (!function_exists('staff_get_periode_kasbon_potongan')) {
     }
 }
 
+if (!function_exists('staff_build_kasbon_ajax_payload')) {
+    /**
+     * Bangun payload JSON kasbon dan potongan periode untuk pembaruan modal via AJAX.
+     */
+    function staff_build_kasbon_ajax_payload(mysqli $db, int $idStaff, int $bulan, int $tahun): array
+    {
+        $stSt = $db->prepare("SELECT total_kasbon, tanggal_kasbon FROM staff WHERE id = ? LIMIT 1");
+        $stSt->bind_param("i", $idStaff);
+        $stSt->execute();
+        $stRow = $stSt->get_result()->fetch_assoc();
+        $stSt->close();
+
+        $hist = [];
+        $stH = $db->prepare("SELECT id, jenis, tanggal, jumlah, sisa_setelah, status, keterangan, bulan_gaji, tahun_gaji FROM staff_kasbon_riwayat WHERE id_staff = ? ORDER BY tanggal DESC, id DESC");
+        $stH->bind_param("i", $idStaff);
+        $stH->execute();
+        $resH = $stH->get_result();
+        while ($h = $resH->fetch_assoc()) {
+            $hist[] = [
+                'id' => (int)$h['id'],
+                'jenis' => $h['jenis'],
+                'tanggal' => $h['tanggal'],
+                'tanggal_fmt' => date('d/m/Y', strtotime($h['tanggal'])),
+                'jumlah' => (float)$h['jumlah'],
+                'sisa_setelah' => (float)$h['sisa_setelah'],
+                'status' => $h['status'],
+                'keterangan' => $h['keterangan'] ?? '',
+                'bulan_gaji' => $h['bulan_gaji'] !== null ? (int)$h['bulan_gaji'] : null,
+                'tahun_gaji' => $h['tahun_gaji'] !== null ? (int)$h['tahun_gaji'] : null,
+            ];
+        }
+        $stH->close();
+
+        return [
+            'ok' => true,
+            'total_kasbon' => (float)($stRow['total_kasbon'] ?? 0),
+            'tanggal_kasbon' => !empty($stRow['tanggal_kasbon']) ? date('d/m/Y', strtotime($stRow['tanggal_kasbon'])) : '-',
+            'potongan_kasbon' => staff_get_periode_kasbon_potongan($db, $idStaff, $bulan, $tahun),
+            'kasbon_history' => $hist,
+        ];
+    }
+}
+
 if (!function_exists('staff_format_kontainer_summary')) {
     /**
      * Format ringkasan unit kontainer yang ditangani pada suatu periode (mis. "2x20ft, 1x40ft").
@@ -1341,22 +1384,55 @@ if (!function_exists('staff_handle_gaji_kasbon_post')) {
             $tglBaru = !empty($_POST['tanggal_cicilan_edit']) ? $_POST['tanggal_cicilan_edit'] : date('Y-m-d');
 
             if ($idRiwayat > 0 && $idStaff > 0 && $jumlahBaru > 0) {
-                $stPer = $db->prepare("SELECT bulan_gaji, tahun_gaji FROM staff_kasbon_riwayat WHERE id = ? AND id_staff = ? LIMIT 1");
+                $stPer = $db->prepare("SELECT bulan_gaji, tahun_gaji, jenis FROM staff_kasbon_riwayat WHERE id = ? AND id_staff = ? LIMIT 1");
                 $stPer->bind_param("ii", $idRiwayat, $idStaff);
                 $stPer->execute();
                 $perRow = $stPer->get_result()->fetch_assoc();
                 $stPer->close();
 
+                if (!$perRow) {
+                    if (staff_is_ajax_request()) {
+                        header('Content-Type: application/json; charset=utf-8');
+                        echo json_encode(['ok' => false, 'msg' => 'Data pelunasan kasbon tidak ditemukan.']);
+                        exit();
+                    }
+                    $_SESSION['flash_error'] = "Data pelunasan kasbon tidak ditemukan.";
+                    header("Location: " . $redirectUrl);
+                    exit();
+                }
+
                 $stUpd = $db->prepare("UPDATE staff_kasbon_riwayat SET jumlah = ?, tanggal = ? WHERE id = ? AND id_staff = ?");
                 $stUpd->bind_param("dsii", $jumlahBaru, $tglBaru, $idRiwayat, $idStaff);
                 $stUpd->execute();
                 $stUpd->close();
-                staff_recalculate_kasbon($db, $idStaff);
-                if (!empty($perRow['bulan_gaji']) && !empty($perRow['tahun_gaji'])) {
-                    staff_sync_gaji_record($db, $idStaff, (int)$perRow['bulan_gaji'], (int)$perRow['tahun_gaji']);
+
+                $finalKasbon = staff_recalculate_kasbon($db, $idStaff);
+                if (in_array($perRow['jenis'], ['cicilan', 'lunas'], true)) {
+                    $jenisBaru = ($finalKasbon <= 0.009) ? 'lunas' : 'cicilan';
+                    $stJns = $db->prepare("UPDATE staff_kasbon_riwayat SET jenis = ? WHERE id = ? AND id_staff = ?");
+                    $stJns->bind_param("sii", $jenisBaru, $idRiwayat, $idStaff);
+                    $stJns->execute();
+                    $stJns->close();
                 }
-                $_SESSION['flash_success'] = "Data cicilan kasbon berhasil diperbarui.";
+
+                $syncBulan = !empty($perRow['bulan_gaji']) ? (int)$perRow['bulan_gaji'] : $pBulan;
+                $syncTahun = !empty($perRow['tahun_gaji']) ? (int)$perRow['tahun_gaji'] : $pTahun;
+                if ($syncBulan > 0 && $syncTahun > 0) {
+                    staff_sync_gaji_record($db, $idStaff, $syncBulan, $syncTahun);
+                }
+
+                if (staff_is_ajax_request()) {
+                    header('Content-Type: application/json; charset=utf-8');
+                    echo json_encode(staff_build_kasbon_ajax_payload($db, $idStaff, $pBulan, $pTahun));
+                    exit();
+                }
+                $_SESSION['flash_success'] = "Data pelunasan/cicilan kasbon berhasil diperbarui.";
             } else {
+                if (staff_is_ajax_request()) {
+                    header('Content-Type: application/json; charset=utf-8');
+                    echo json_encode(['ok' => false, 'msg' => 'Nominal cicilan/pelunasan harus lebih dari 0.']);
+                    exit();
+                }
                 $_SESSION['flash_error'] = "Nominal cicilan harus lebih dari 0.";
             }
             header("Location: " . $redirectUrl);
@@ -1378,50 +1454,18 @@ if (!function_exists('staff_handle_gaji_kasbon_post')) {
                 $stDel->execute();
                 $stDel->close();
                 staff_recalculate_kasbon($db, $idStaff);
-                if (!empty($perRow['bulan_gaji']) && !empty($perRow['tahun_gaji'])) {
-                    staff_sync_gaji_record($db, $idStaff, (int)$perRow['bulan_gaji'], (int)$perRow['tahun_gaji']);
+                $syncBulan = !empty($perRow['bulan_gaji']) ? (int)$perRow['bulan_gaji'] : $pBulan;
+                $syncTahun = !empty($perRow['tahun_gaji']) ? (int)$perRow['tahun_gaji'] : $pTahun;
+                if ($syncBulan > 0 && $syncTahun > 0) {
+                    staff_sync_gaji_record($db, $idStaff, $syncBulan, $syncTahun);
                 }
-                $_SESSION['flash_success'] = "Data cicilan kasbon berhasil dihapus & saldo disesuaikan.";
 
                 if (staff_is_ajax_request()) {
-                    $stSt = $db->prepare("SELECT total_kasbon, tanggal_kasbon FROM staff WHERE id = ? LIMIT 1");
-                    $stSt->bind_param("i", $idStaff);
-                    $stSt->execute();
-                    $stRow = $stSt->get_result()->fetch_assoc();
-                    $stSt->close();
-
-                    $hist = [];
-                    $stH = $db->prepare("SELECT id, jenis, tanggal, jumlah, sisa_setelah, status, keterangan, bulan_gaji, tahun_gaji FROM staff_kasbon_riwayat WHERE id_staff = ? ORDER BY tanggal DESC, id DESC");
-                    $stH->bind_param("i", $idStaff);
-                    $stH->execute();
-                    $resH = $stH->get_result();
-                    while ($h = $resH->fetch_assoc()) {
-                        $hist[] = [
-                            'id' => (int)$h['id'],
-                            'jenis' => $h['jenis'],
-                            'tanggal' => $h['tanggal'],
-                            'tanggal_fmt' => date('d/m/Y', strtotime($h['tanggal'])),
-                            'jumlah' => (float)$h['jumlah'],
-                            'sisa_setelah' => (float)$h['sisa_setelah'],
-                            'status' => $h['status'],
-                            'keterangan' => $h['keterangan'] ?? '',
-                            'bulan_gaji' => $h['bulan_gaji'] !== null ? (int)$h['bulan_gaji'] : null,
-                            'tahun_gaji' => $h['tahun_gaji'] !== null ? (int)$h['tahun_gaji'] : null,
-                        ];
-                    }
-                    $stH->close();
-
-                    unset($_SESSION['flash_success']);
                     header('Content-Type: application/json; charset=utf-8');
-                    echo json_encode([
-                        'ok' => true,
-                        'total_kasbon' => (float)($stRow['total_kasbon'] ?? 0),
-                        'tanggal_kasbon' => !empty($stRow['tanggal_kasbon']) ? date('d/m/Y', strtotime($stRow['tanggal_kasbon'])) : '-',
-                        'potongan_kasbon' => staff_get_periode_kasbon_potongan($db, $idStaff, $pBulan, $pTahun),
-                        'kasbon_history' => $hist,
-                    ]);
+                    echo json_encode(staff_build_kasbon_ajax_payload($db, $idStaff, $pBulan, $pTahun));
                     exit();
                 }
+                $_SESSION['flash_success'] = "Data cicilan kasbon berhasil dihapus & saldo disesuaikan.";
             }
             header("Location: " . $redirectUrl);
             exit();

@@ -703,10 +703,16 @@ if (!function_exists('staff_render_gaji_modals')) {
                 <p class="text-[11px] text-yellow-700 italic">Pembayaran cicilan atau pelunasan akan memotong Total Gaji periode ini &amp; otomatis tercatat saat menekan <strong>Simpan Perubahan</strong>.</p>
               </div>
 
-              <!-- Keterangan pelunasan/cicilan kasbon yang sudah tercatat di periode ini (hanya tampil jika ada) -->
-              <div id="detKasbonPeriodNote" class="hidden bg-green-50 border border-green-200 rounded-lg px-3 py-2 text-xs text-green-900 flex items-start gap-2">
-                <span class="material-symbols-outlined text-base text-green-700 leading-none mt-0.5">info</span>
-                <span id="detKasbonPeriodNoteText"></span>
+              <!-- Rincian pelunasan/cicilan kasbon yang sudah tercatat di periode ini (hanya tampil jika ada) -->
+              <div id="detKasbonPeriodNote" class="hidden bg-green-50 border border-green-200 rounded-xl p-3 space-y-2">
+                <div class="flex items-center justify-between gap-2 text-xs text-green-900">
+                  <div class="flex items-center gap-1.5 font-bold">
+                    <span class="material-symbols-outlined text-base text-green-700 leading-none">receipt_long</span>
+                    <span>Pelunasan / Cicilan Kasbon Periode Ini</span>
+                  </div>
+                  <span class="text-[11px] text-green-700">Total Potongan: <strong id="detKasbonPeriodSummaryTotal" class="font-mono">Rp 0</strong></span>
+                </div>
+                <div id="detKasbonPeriodList" class="space-y-1.5"></div>
               </div>
             </div>
 
@@ -814,6 +820,64 @@ if (!function_exists('staff_render_gaji_modals')) {
       <input type="hidden" name="id_staff" id="delTmbIdStaff">
       <input type="hidden" name="id_tambahan" id="delTmbId">
     </form>
+
+    <form id="formHiddenHapusCicilan" method="POST" action="<?= $escUrl ?>" class="hidden">
+      <input type="hidden" name="action" value="hapus_cicilan_kasbon">
+      <input type="hidden" name="bulan" id="delCclBulan">
+      <input type="hidden" name="tahun" id="delCclTahun">
+      <input type="hidden" name="id_staff" id="delCclIdStaff">
+      <input type="hidden" name="id_riwayat" id="delCclIdRiwayat">
+    </form>
+
+    <!-- MODAL: EDIT PELUNASAN / CICILAN KASBON -->
+    <div id="modalEditCicilan" style="z-index: 70;" class="hidden fixed inset-0 bg-black bg-opacity-60 flex items-center justify-center p-4">
+      <div class="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden">
+        <div class="px-5 py-3.5 bg-gray-900 text-white flex items-center justify-between">
+          <div>
+            <h3 class="text-sm font-bold flex items-center gap-2">
+              <span class="material-symbols-outlined text-yellow-400 text-base">edit</span>
+              <span>Edit Pelunasan / Cicilan Kasbon</span>
+            </h3>
+            <p class="text-[11px] text-gray-300 mt-0.5">
+              Staff: <strong id="editCicilanNamaStaff">-</strong>
+            </p>
+          </div>
+          <button type="button" onclick="closeEditCicilanModal()" class="text-gray-400 hover:text-white">
+            <span class="material-symbols-outlined">close</span>
+          </button>
+        </div>
+
+        <form method="POST" action="<?= $escUrl ?>" id="formEditCicilan" onsubmit="return handleEditCicilanSubmit(event)" class="p-5 space-y-4 text-sm">
+          <input type="hidden" name="action" value="edit_cicilan_kasbon">
+          <input type="hidden" name="bulan" id="editCicilanBulan" value="1">
+          <input type="hidden" name="tahun" id="editCicilanTahun" value="2026">
+          <input type="hidden" name="id_staff" id="editCicilanIdStaff" value="0">
+          <input type="hidden" name="id_riwayat" id="editCicilanIdRiwayat" value="0">
+
+          <div>
+            <label class="block text-xs font-semibold text-gray-700 mb-1">Nominal Pelunasan / Cicilan (Rp)</label>
+            <input type="text" inputmode="numeric" name="jumlah_cicilan_edit" id="editCicilanJumlah" required
+              class="format-number w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-yellow-400 font-mono" />
+          </div>
+
+          <div>
+            <label class="block text-xs font-semibold text-gray-700 mb-1">Tanggal Bayar</label>
+            <input type="date" name="tanggal_cicilan_edit" id="editCicilanTanggal" required
+              class="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-yellow-400" />
+          </div>
+
+          <div class="pt-2 border-t border-gray-100 flex items-center justify-end gap-2">
+            <button type="button" onclick="closeEditCicilanModal()" class="px-4 py-2 bg-gray-200 hover:bg-gray-300 text-gray-800 rounded-lg text-xs font-bold transition">
+              Batal
+            </button>
+            <button type="submit" id="btnSubmitEditCicilan" class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold flex items-center gap-1 transition">
+              <span class="material-symbols-outlined text-sm">save</span>
+              <span>Simpan</span>
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
 
     <!-- MODAL BULK KIRIM SLIP GAJI VIA WHATSAPP -->
     <div id="modalBulkWaSlip" class="hidden fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
@@ -1304,24 +1368,174 @@ if (!function_exists('staff_render_gaji_modals')) {
 
       function renderDetKasbonNote(data) {
         const noteBox = document.getElementById('detKasbonPeriodNote');
-        const noteText = document.getElementById('detKasbonPeriodNoteText');
-        if (!noteBox || !noteText) return;
+        const listEl = document.getElementById('detKasbonPeriodList');
+        const totalEl = document.getElementById('detKasbonPeriodSummaryTotal');
+        if (!noteBox || !listEl) return;
+
         const periodPayItems = (data.kasbon_history || []).filter(h => {
           if (h.jenis !== 'cicilan' && h.jenis !== 'lunas') return false;
           const matchExplicit = (h.bulan_gaji !== null && h.bulan_gaji !== undefined && parseInt(h.bulan_gaji, 10) === parseInt(data.bulan, 10) && parseInt(h.tahun_gaji, 10) === parseInt(data.tahun, 10));
           const matchLegacyLabel = ((h.bulan_gaji === null || h.bulan_gaji === undefined) && data.bulan_label && String(h.keterangan || '').includes(data.bulan_label));
           return matchExplicit || matchLegacyLabel;
         });
+
         if (periodPayItems.length === 0) {
           noteBox.classList.add('hidden');
-          noteText.textContent = '';
+          listEl.innerHTML = '';
+          if (totalEl) totalEl.textContent = 'Rp 0';
           return;
         }
+
         const total = periodPayItems.reduce((s, h) => s + parseFloat(h.jumlah || 0), 0);
-        const isLunas = periodPayItems.some(h => h.jenis === 'lunas');
-        const tgl = periodPayItems.map(h => h.tanggal_fmt).join(', ');
-        noteText.innerHTML = `${isLunas ? 'Pelunasan' : 'Cicilan'} kasbon periode ini sudah tercatat: <strong>${staffFormatRp(total)}</strong> (${staffEscHtml(tgl)}) &mdash; sudah memotong total gaji.`;
+        if (totalEl) totalEl.textContent = '-' + staffFormatRp(total);
+
+        listEl.innerHTML = periodPayItems.map(h => {
+          const isLunas = h.jenis === 'lunas';
+          const badge = isLunas
+            ? `<span class="inline-block px-1.5 py-0.5 rounded bg-green-200 text-green-900 font-bold text-[10px] uppercase">Lunas</span>`
+            : `<span class="inline-block px-1.5 py-0.5 rounded bg-yellow-200 text-yellow-900 font-bold text-[10px] uppercase">Cicilan</span>`;
+          const ketPart = h.keterangan ? `<span class="text-gray-500 text-[11px] truncate">${staffEscHtml(h.keterangan)}</span>` : '';
+          return `
+            <div class="flex flex-wrap items-center justify-between gap-2 bg-white px-3 py-2 rounded-lg border border-green-200 text-xs">
+              <div class="flex items-center gap-2 min-w-0 flex-1">
+                ${badge}
+                <span class="text-gray-600 font-medium shrink-0">${staffEscHtml(h.tanggal_fmt || '-')}</span>
+                ${ketPart}
+              </div>
+              <div class="flex items-center gap-2 shrink-0">
+                <span class="font-mono font-bold text-red-700">-${staffFormatRp(h.jumlah)}</span>
+                <button type="button" onclick="openEditCicilanModal(${h.id}, ${parseFloat(h.jumlah || 0)}, '${staffEscHtml(h.tanggal || '')}')"
+                  class="inline-flex items-center gap-0.5 px-2 py-1 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded text-[11px] font-semibold transition"
+                  title="Edit pelunasan/cicilan ini">
+                  <span class="material-symbols-outlined text-xs leading-none">edit</span>
+                  <span>Edit</span>
+                </button>
+                <button type="button" onclick="hapusCicilanItem(${data.id}, ${h.id}, ${parseFloat(h.jumlah || 0)}, '${staffEscHtml(h.tanggal_fmt || '')}', ${data.bulan}, ${data.tahun})"
+                  class="inline-flex items-center gap-0.5 px-2 py-1 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded text-[11px] font-semibold transition"
+                  title="Hapus pelunasan/cicilan ini">
+                  <span class="material-symbols-outlined text-xs leading-none">delete</span>
+                  <span>Hapus</span>
+                </button>
+              </div>
+            </div>
+          `;
+        }).join('');
+
         noteBox.classList.remove('hidden');
+      }
+
+      function refreshKasbonStateInDetailModal(res) {
+        if (!res || !activeDetailDataObj) return;
+        activeDetailDataObj.total_kasbon = parseFloat(res.total_kasbon || 0);
+        activeDetailDataObj.tanggal_kasbon = res.tanggal_kasbon || '-';
+        activeDetailDataObj.potongan_kasbon = parseFloat(res.potongan_kasbon || 0);
+        activeDetailDataObj.kasbon_history = res.kasbon_history || [];
+
+        activeModalTotalKasbon = activeDetailDataObj.total_kasbon;
+        activeModalPotonganKasbon = activeDetailDataObj.potongan_kasbon;
+
+        document.getElementById('detTanggalKasbon').textContent = activeDetailDataObj.tanggal_kasbon || '-';
+        const kbEl = document.getElementById('detTotalKasbon');
+        if (kbEl) {
+          kbEl.textContent = staffFormatRp(activeDetailDataObj.total_kasbon);
+          kbEl.className = 'font-mono text-lg font-extrabold ' + (activeDetailDataObj.total_kasbon > 0 ? 'text-red-700' : 'text-green-700');
+        }
+
+        const kbBox = document.getElementById('detKasbonActionBox');
+        const kbInputs = kbBox ? kbBox.querySelectorAll('input') : [];
+        if (kbBox) {
+          if (activeDetailDataObj.total_kasbon > 0) {
+            kbBox.classList.remove('hidden');
+            kbInputs.forEach(el => {
+              el.disabled = false;
+            });
+            document.getElementById('detInputJumlahCicilan').value = '';
+            toggleDetCicilanInput();
+          } else {
+            kbBox.classList.add('hidden');
+            kbInputs.forEach(el => {
+              el.disabled = true;
+            });
+          }
+        }
+
+        renderDetKasbonNote(activeDetailDataObj);
+        recalcDetLiveTotal();
+        detailNeedsBgReload = true;
+      }
+
+      function openEditCicilanModal(idRiwayat, jumlah, tanggal) {
+        if (!activeDetailDataObj) return;
+        document.getElementById('editCicilanNamaStaff').textContent = activeDetailDataObj.nama || '-';
+        document.getElementById('editCicilanBulan').value = activeDetailDataObj.bulan || activeModalBulan;
+        document.getElementById('editCicilanTahun').value = activeDetailDataObj.tahun || activeModalTahun;
+        document.getElementById('editCicilanIdStaff').value = activeDetailDataObj.id || 0;
+        document.getElementById('editCicilanIdRiwayat').value = idRiwayat;
+        document.getElementById('editCicilanJumlah').value = staffFormatNumber(Math.round(parseFloat(jumlah || 0)));
+        document.getElementById('editCicilanTanggal').value = tanggal || new Date().toISOString().slice(0, 10);
+        document.getElementById('modalEditCicilan').classList.remove('hidden');
+      }
+
+      function closeEditCicilanModal() {
+        document.getElementById('modalEditCicilan').classList.add('hidden');
+      }
+
+      function handleEditCicilanSubmit(e) {
+        if (e) e.preventDefault();
+        const form = document.getElementById('formEditCicilan');
+        const btn = document.getElementById('btnSubmitEditCicilan');
+        if (!form) return false;
+
+        const fd = new FormData(form);
+        if (btn) {
+          btn.disabled = true;
+          btn.classList.add('opacity-60');
+        }
+        postDetailAjax(fd)
+          .then(res => {
+            if (!res || !res.ok) {
+              alert((res && res.msg) ? res.msg : 'Gagal memperbarui data pelunasan kasbon.');
+              return;
+            }
+            refreshKasbonStateInDetailModal(res);
+            closeEditCicilanModal();
+          })
+          .catch(() => alert('Terjadi kesalahan jaringan saat menyimpan perubahan kasbon.'))
+          .finally(() => {
+            if (btn) {
+              btn.disabled = false;
+              btn.classList.remove('opacity-60');
+            }
+          });
+        return false;
+      }
+
+      function hapusCicilanItem(idStaff, idRiwayat, jumlah, tglFmt, bulan, tahun) {
+        if (!confirm(`Hapus pelunasan/cicilan kasbon sebesar ${staffFormatRp(jumlah)} (${tglFmt})?\nSaldo kasbon staff & total gaji periode ini akan disesuaikan otomatis.`)) return;
+        const detailOpen = !document.getElementById('modalDetailGaji').classList.contains('hidden');
+        if (!detailOpen) {
+          document.getElementById('delCclIdStaff').value = idStaff;
+          document.getElementById('delCclIdRiwayat').value = idRiwayat;
+          document.getElementById('delCclBulan').value = bulan;
+          document.getElementById('delCclTahun').value = tahun;
+          document.getElementById('formHiddenHapusCicilan').submit();
+          return;
+        }
+        const fd = new FormData();
+        fd.append('action', 'hapus_cicilan_kasbon');
+        fd.append('id_staff', idStaff);
+        fd.append('id_riwayat', idRiwayat);
+        fd.append('bulan', bulan);
+        fd.append('tahun', tahun);
+        postDetailAjax(fd)
+          .then(res => {
+            if (!res || !res.ok) {
+              alert((res && res.msg) ? res.msg : 'Gagal menghapus pelunasan/cicilan kasbon.');
+              return;
+            }
+            refreshKasbonStateInDetailModal(res);
+          })
+          .catch(() => alert('Terjadi kesalahan jaringan saat menghapus pelunasan kasbon.'));
       }
 
       function closeDetailGajiModal() {

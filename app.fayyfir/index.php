@@ -192,8 +192,8 @@ $result = $conn->query($query);
           </div>
         <?php endif; ?>
 
-        <!-- Link kembali ke Fayyfir Utama -->
-        <?php if ($level == "2" || $level == "3" || ($level == "1" && ($region == "Palu" || $region == "Luwuk"))): ?>
+        <!-- Link ke Fayyfir 2 (Tersedia untuk semua Admin, SPV, dan Owner) -->
+        <?php if ($level == "1" || $level == "2" || $level == "3"): ?>
           <div>
             <a href="switch-2db2?target=abdul-hadi/index" class="flex items-center space-x-2 text-yellow-400 hover:text-yellow-500 px-3 py-2 mt-12">
               <span class="material-symbols-outlined text-sm">chevron_right</span>
