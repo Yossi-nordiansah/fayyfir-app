@@ -16,9 +16,11 @@ if ($id === 0) {
 }
 
 // Ambil data penjualan + info pembelian + bahan + buyer
-$sql = "SELECT pj.id, pj.tanggal_jual, pj.berat_jual, pj.total_penjualan,
-               b.nama_bahan, br.nama_buyer, pa.kode_batch
+$sql = "SELECT pj.id, pj.jenis_transaksi, pj.no_invoice, pj.tanggal_jual, pj.berat_jual, pj.qty, pj.jumlah_dikirim,
+               pj.total_penjualan, pj.mata_uang, COALESCE(bm_direct.nama_bahan, b.nama_bahan) AS nama_bahan,
+               br.nama_buyer, pa.kode_batch
         FROM bb_penjualan pj
+        LEFT JOIN bb_bahan_master bm_direct ON pj.id_bahan = bm_direct.id
         LEFT JOIN bb_pembelian_awal pa ON pj.id_pembelian = pa.id
         LEFT JOIN bb_bahan_master b ON pa.id_bahan = b.id
         LEFT JOIN bb_buyer br ON pj.id_buyer = br.id
@@ -36,6 +38,12 @@ $data = $result->fetch_assoc();
 
 // Proses penghapusan data
 if (isset($_POST['confirm_delete'])) {
+    $delExp = $conn->prepare("DELETE FROM bb_pengeluaran WHERE id_penjualan = ?");
+    if ($delExp) {
+        $delExp->bind_param("i", $id);
+        $delExp->execute();
+        $delExp->close();
+    }
     $delStmt = $conn->prepare("DELETE FROM bb_penjualan WHERE id = ?");
     $delStmt->bind_param("i", $id);
     if ($delStmt->execute()) {
@@ -136,13 +144,22 @@ include "../partials/navbar.php";
         <div class="alert alert-danger text-center"><?= htmlspecialchars($error) ?></div>
     <?php endif; ?>
 
+    <?php
+      require_once __DIR__ . "/_penjualan_helper.php";
+      $dispKode = $data['no_invoice'] ?: ($data['kode_batch'] ?: ('DRAFT-' . $data['id']));
+      $dispQty = ($data['jenis_transaksi'] === 'export')
+          ? ($data['qty'] ?? $data['berat_jual'])
+          : ($data['jumlah_dikirim'] ?? $data['berat_jual']);
+      $dispCurr = $data['mata_uang'] ?: 'IDR';
+    ?>
     <ul class="delete-summary">
-        <li><strong>Kode Batch:</strong> <?= htmlspecialchars($data['kode_batch']) ?></li>
-        <li><strong>Bahan:</strong> <?= htmlspecialchars($data['nama_bahan']) ?></li>
-        <li><strong>Buyer:</strong> <?= htmlspecialchars($data['nama_buyer']) ?></li>
-        <li><strong>Tanggal Jual:</strong> <?= format_tanggal($data['tanggal_jual']) ?></li>
-        <li><strong>Berat Jual:</strong> <?= number_format($data['berat_jual'],2) ?> kg</li>
-        <li><strong>Total Penjualan:</strong> <?= format_rupiah($data['total_penjualan']) ?></li>
+        <li><strong>Kode / No. Invoice:</strong> <?= htmlspecialchars((string)$dispKode) ?></li>
+        <li><strong>Jenis Transaksi:</strong> <?= htmlspecialchars(strtoupper((string)($data['jenis_transaksi'] ?? 'lokal'))) ?></li>
+        <li><strong>Barang:</strong> <?= htmlspecialchars((string)($data['nama_bahan'] ?? '-')) ?></li>
+        <li><strong>Buyer:</strong> <?= htmlspecialchars((string)($data['nama_buyer'] ?? '-')) ?></li>
+        <li><strong>Tanggal Jual:</strong> <?= !empty($data['tanggal_jual']) ? format_tanggal($data['tanggal_jual']) : '-' ?></li>
+        <li><strong>Qty:</strong> <?= $dispQty !== null ? number_format((float)$dispQty, 2, ',', '.') : '-' ?></li>
+        <li><strong>Total Penjualan:</strong> <?= pj_format_money((float)($data['total_penjualan'] ?? 0), $dispCurr) ?></li>
     </ul>
 
     <form method="POST" class="delete-buttons">

@@ -10,8 +10,8 @@ if (!isset($_SESSION["user_id"])) {
 }
 
 // Ambil semua data buyer dari tabel bb_buyer
-$sql = "SELECT id, nama_buyer, kontak, alamat, catatan, created_at 
-        FROM bb_buyer 
+$sql = "SELECT id, jenis_buyer, nama_buyer, pic_name, kontak, email, alamat, kota_provinsi, negara, pelabuhan_tujuan, mata_uang, catatan, created_at
+        FROM bb_buyer
         ORDER BY id DESC";
 $result = $conn->query($sql);
 
@@ -59,8 +59,9 @@ include "../partials/navbar.php";
           <tr>
             <th class="px-4 py-3 text-left font-semibold">#</th>
             <th class="px-4 py-3 text-left font-semibold">Nama Buyer</th>
-            <th class="px-4 py-3 text-left font-semibold">Kontak</th>
-            <th class="px-4 py-3 text-left font-semibold">Alamat</th>
+            <th class="px-4 py-3 text-left font-semibold">Jenis &amp; Valuta</th>
+            <th class="px-4 py-3 text-left font-semibold">Kontak &amp; Email</th>
+            <th class="px-4 py-3 text-left font-semibold">Tujuan / Alamat</th>
             <th class="px-4 py-3 text-left font-semibold">Catatan</th>
             <th class="px-4 py-3 text-left font-semibold">Dibuat</th>
             <th class="px-4 py-3 text-center font-semibold">Aksi</th>
@@ -69,14 +70,41 @@ include "../partials/navbar.php";
 
         <tbody id="materialTable" class="divide-y divide-gray-100">
           <?php if ($result && $result->num_rows > 0): ?>
-            <?php $no = 1; while ($row = $result->fetch_assoc()): ?>
+            <?php $no = 1; while ($row = $result->fetch_assoc()):
+              $isIntl = (($row['jenis_buyer'] ?? 'domestik') === 'internasional');
+              $tujuanParts = $isIntl
+                ? array_filter([$row['pelabuhan_tujuan'] ?? '', $row['negara'] ?? ''])
+                : array_filter([$row['kota_provinsi'] ?? '']);
+              $tujuanLabel = !empty($tujuanParts) ? implode(', ', $tujuanParts) : '';
+            ?>
               <tr class="data-row hover:bg-gray-50 transition">
                 <td class="px-4 py-3 border-t"><?= $no++ ?></td>
-                <td class="px-4 py-3 border-t font-medium"><?= htmlspecialchars($row["nama_buyer"]) ?></td>
-                <td class="px-4 py-3 border-t"><?= htmlspecialchars($row["kontak"] ?: '-') ?></td>
-                <td class="px-4 py-3 border-t"><?= htmlspecialchars($row["alamat"] ?: '-') ?></td>
-                <td class="px-4 py-3 border-t text-gray-600 italic"><?= htmlspecialchars($row["catatan"] ?: '-') ?></td>
-                <td class="px-4 py-3 border-t text-gray-500">
+                <td class="px-4 py-3 border-t">
+                  <div class="font-medium text-gray-900"><?= htmlspecialchars($row["nama_buyer"]) ?></div>
+                  <?php if (!empty($row['pic_name'])): ?>
+                    <div class="text-xs text-gray-500">PIC: <?= htmlspecialchars($row['pic_name']) ?></div>
+                  <?php endif; ?>
+                </td>
+                <td class="px-4 py-3 border-t whitespace-nowrap">
+                  <span class="inline-block px-2 py-0.5 rounded-full text-xs font-semibold <?= $isIntl ? 'bg-indigo-100 text-indigo-800' : 'bg-yellow-100 text-yellow-800' ?>">
+                    <?= $isIntl ? 'Internasional' : 'Domestik' ?>
+                  </span>
+                  <span class="ml-1 text-xs font-mono text-gray-600"><?= htmlspecialchars($row['mata_uang'] ?? 'IDR') ?></span>
+                </td>
+                <td class="px-4 py-3 border-t text-sm">
+                  <div><?= htmlspecialchars(($row["kontak"] ?? '') !== '' ? $row["kontak"] : '-') ?></div>
+                  <?php if (!empty($row['email'])): ?>
+                    <div class="text-xs text-gray-500"><?= htmlspecialchars($row['email']) ?></div>
+                  <?php endif; ?>
+                </td>
+                <td class="px-4 py-3 border-t text-sm">
+                  <?php if ($tujuanLabel !== ''): ?>
+                    <div class="font-medium text-gray-800"><?= htmlspecialchars($tujuanLabel) ?></div>
+                  <?php endif; ?>
+                  <div class="text-xs text-gray-500"><?= htmlspecialchars(!empty($row["alamat"]) ? $row["alamat"] : ($tujuanLabel === '' ? '-' : '')) ?></div>
+                </td>
+                <td class="px-4 py-3 border-t text-gray-600 italic"><?= htmlspecialchars(!empty($row["catatan"]) ? $row["catatan"] : '-') ?></td>
+                <td class="px-4 py-3 border-t text-gray-500 whitespace-nowrap">
                   <?= date("d M Y", strtotime($row["created_at"])) ?>
                 </td>
                 <td class="px-4 py-3 border-t text-center flex justify-center gap-2">
@@ -97,7 +125,7 @@ include "../partials/navbar.php";
             <?php endwhile; ?>
           <?php else: ?>
             <tr>
-              <td colspan="7" class="text-center py-6 text-gray-500">Belum ada data buyer.</td>
+              <td colspan="8" class="text-center py-6 text-gray-500">Belum ada data buyer.</td>
             </tr>
           <?php endif; ?>
         </tbody>

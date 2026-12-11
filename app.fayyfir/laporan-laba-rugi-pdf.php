@@ -13,6 +13,10 @@ list($year, $month) = explode("-", $periode);
 $periode_start = new DateTime("$year-$month-01");
 $periode_end   = new DateTime("$year-$month-01");
 $periode_end->modify('last day of this month');
+$start_datetime = $periode_start->format('Y-m-d 00:00:00');
+$end_datetime   = $periode_end->format('Y-m-d 23:59:59');
+$start_date_db  = $periode_start->format('Y-m-d');
+$end_date_db    = $periode_end->format('Y-m-d');
 
 // inisialisasi total
 $total_pendapatan = 0;
@@ -23,7 +27,10 @@ $query_containers = $conn->query("
     SELECT id, selling_price, lunas_at
     FROM containers
     WHERE status = 'lunas'
-      AND lunas_at BETWEEN '{$periode_start->format('Y-m-d')}' AND '{$periode_end->format('Y-m-d')}'
+      AND (
+        (DATE(lunas_at) BETWEEN '$start_date_db' AND '$end_date_db')
+        OR (lunas_at BETWEEN '$start_datetime' AND '$end_datetime')
+      )
 ");
 
 while ($container = $query_containers->fetch_assoc()) {
@@ -69,7 +76,10 @@ $laba_kotor = $total_pendapatan - $total_bpp;
 $query_operasional = $conn->query("
     SELECT SUM(jumlah) as total_operasional
     FROM operational_costs
-    WHERE created_at BETWEEN '{$periode_start->format('Y-m-d')}' AND '{$periode_end->format('Y-m-d')}'
+    WHERE (
+        (DATE(created_at) BETWEEN '$start_date_db' AND '$end_date_db')
+        OR (created_at BETWEEN '$start_datetime' AND '$end_datetime')
+    )
 ");
 $data_operasional = $query_operasional->fetch_assoc();
 $total_operasional = $data_operasional['total_operasional'] ?? 0;
@@ -77,8 +87,8 @@ $total_operasional = $data_operasional['total_operasional'] ?? 0;
 // laba bersih
 $laba_bersih = $laba_kotor - $total_operasional;
 
-// pph 0,25%
-$pph = $total_pendapatan * 0.0025;
+// pph 0,25% dari laba bersih sebelum pph
+$pph = $laba_bersih > 0 ? ($laba_bersih * 0.0025) : 0.0;
 
 // laba bersih setelah pph
 $laba_bersih_pph = $laba_bersih - $pph;
@@ -157,11 +167,11 @@ $html = <<<EOD
     <td align="right">Rp. $laba_bersih_fmt</td>
   </tr>
   <tr>
-    <td>PPh</td>
+    <td>PPh (0,25%)</td>
     <td align="right">Rp. $pph_fmt</td>
   </tr>
   <tr>
-    <td><strong>LABA BERSIH</strong></td>
+    <td><strong>Laba Bersih (Setelah PPh)</strong></td>
     <td style="border-top: 1px solid #000;" align="right"><strong>Rp. $laba_bersih_pph_fmt</strong></td>
   </tr>
 </table>

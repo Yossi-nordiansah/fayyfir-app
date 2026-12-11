@@ -92,11 +92,41 @@ include "../partials/navbar.php";
           </div>
 
           <div>
-            <dt class="text-gray-500">Nama Supplier</dt>
+            <dt class="text-gray-500">Sumber Bahan</dt>
             <dd class="font-medium text-gray-900">
-              <?= htmlspecialchars($data["supplier_nama"] ?? "-") ?>
+              <?php if (($data['sumber_bahan'] ?? 'supplier') === 'truk'): ?>
+                <span class="inline-flex items-center gap-1 px-2 py-0.5 bg-indigo-100 text-indigo-700 rounded-full text-xs font-bold">🚛 Truk</span>
+              <?php else: ?>
+                <span class="inline-flex items-center gap-1 px-2 py-0.5 bg-emerald-100 text-emerald-700 rounded-full text-xs font-bold">🏪 Supplier</span>
+              <?php endif; ?>
             </dd>
           </div>
+
+          <?php if (($data['sumber_bahan'] ?? 'supplier') === 'truk'): ?>
+          <div>
+            <dt class="text-gray-500">No. Plat Truk</dt>
+            <dd class="font-semibold text-gray-900 tracking-wider"><?= htmlspecialchars($data['truk_no_plat'] ?? '-') ?></dd>
+          </div>
+          <div>
+            <dt class="text-gray-500">Nama Supir</dt>
+            <dd class="font-medium text-gray-900"><?= htmlspecialchars($data['truk_nama_supir'] ?? '-') ?></dd>
+          </div>
+          <div>
+            <dt class="text-gray-500">Wilayah Asal</dt>
+            <dd class="font-medium text-gray-900"><?= htmlspecialchars($data['truk_wilayah'] ?? '-') ?></dd>
+          </div>
+          <?php if (!empty($data['truk_tanggal_kedatangan'])): ?>
+          <div>
+            <dt class="text-gray-500">Tgl. Kedatangan Truk</dt>
+            <dd class="font-medium text-gray-900"><?= date('d M Y', strtotime($data['truk_tanggal_kedatangan'])) ?></dd>
+          </div>
+          <?php endif; ?>
+          <?php else: ?>
+          <div>
+            <dt class="text-gray-500">Nama Supplier</dt>
+            <dd class="font-medium text-gray-900"><?= htmlspecialchars($data['supplier_nama'] ?? '-') ?></dd>
+          </div>
+          <?php endif; ?>
 
           <div>
             <dt class="text-gray-500">Nama Bahan</dt>

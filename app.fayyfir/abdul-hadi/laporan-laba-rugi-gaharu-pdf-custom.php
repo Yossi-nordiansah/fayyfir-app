@@ -129,8 +129,8 @@ $total_beban_operasional = $total_pengeluaran_bulanan_fix + $total_pengeluaran_b
 // 5) Laba Bersih (Sebelum PPh)
 $laba_bersih = $laba_kotor - $total_beban_operasional;
 
-// 6) PPh 0,25%
-$pph = $total_pendapatan * 0.0025;
+// 6) PPh 0,25% dari laba bersih sebelum pph
+$pph = $laba_bersih > 0 ? ($laba_bersih * 0.0025) : 0.0;
 
 // 7) Laba Bersih Setelah PPh
 $laba_bersih_pph = $laba_bersih - $pph;
@@ -207,11 +207,11 @@ $html = <<<EOD
     <td align="right">Rp. $laba_bersih_fmt</td>
   </tr>
   <tr>
-    <td>PPh</td>
+    <td>PPh (0,25%)</td>
     <td align="right">Rp. $pph_fmt</td>
   </tr>
   <tr>
-    <td><strong>LABA BERSIH</strong></td>
+    <td><strong>Laba Bersih (Setelah PPh)</strong></td>
     <td style="border-top: 1px solid #000;" align="right"><strong>Rp. $laba_bersih_pph_fmt</strong></td>
   </tr>
 </table>

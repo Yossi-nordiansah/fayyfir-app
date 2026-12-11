@@ -35,13 +35,21 @@ $terpakai = $resTerpakai ? (float)$resTerpakai->fetch_assoc()['terpakai'] : 0;
 $available_stok = max(0, (float)$pembelian['berat_awal'] - $terpakai);
 $berat_masuk  = ($available_stok > 0) ? $available_stok : (float)$pembelian['berat_awal'];
 $berat_keluar = $berat_masuk;
-$harga_per_kg = (float)$pembelian['harga_per_kg'];
+$harga_per_kg = (float)($pembelian['harga_per_kg'] ?? 0);
 
-$id_penampungan = null;
-$resPen = $conn->query("SELECT id_penampungan FROM bb_penampungan_detail WHERE id_pembelian = $id_pembelian LIMIT 1");
-if ($resPen && $rP = $resPen->fetch_assoc()) {
-    $id_penampungan = (int)$rP['id_penampungan'];
+if ($harga_per_kg <= 0 && !empty($pembelian['id_bahan'])) {
+    $idBahan = (int)$pembelian['id_bahan'];
+    $resWacBahan = $conn->query("
+        SELECT SUM(berat_awal * harga_per_kg) / NULLIF(SUM(berat_awal), 0) as wac_harga
+        FROM bb_pembelian_awal
+        WHERE id_bahan = $idBahan AND harga_per_kg > 0
+    ");
+    if ($resWacBahan && $rWb = $resWacBahan->fetch_assoc()) {
+        $harga_per_kg = (float)($rWb['wac_harga'] ?? 0);
+    }
 }
+
+$id_penampungan = isset($_GET['id_penampungan']) && (int)$_GET['id_penampungan'] > 0 ? (int)$_GET['id_penampungan'] : null;
 
 $conn->begin_transaction();
 try {

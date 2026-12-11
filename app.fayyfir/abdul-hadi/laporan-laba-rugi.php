@@ -84,6 +84,14 @@ while ($op = $query_op->fetch_assoc()) {
   $operasional_per_bulan[$periode_key] = ($operasional_per_bulan[$periode_key] ?? 0) + $jumlah;
 }
 
+// Laba bersih
+foreach ($laba_kotor_per_bulan as $periode_key => $laba_kotor) {
+  $operasional = $operasional_per_bulan[$periode_key] ?? 0;
+  $laba_sebelum_pph = $laba_kotor - $operasional;
+  $pph = $laba_sebelum_pph > 0 ? ($laba_sebelum_pph * 0.0025) : 0.0;
+  $laba_bersih_per_bulan[$periode_key] = $laba_sebelum_pph - $pph;
+}
+
 // Ambil filter tahun dari GET, default ke tahun ini
 $filter_tahun = isset($_GET['tahun']) && $_GET['tahun'] !== '' ? intval($_GET['tahun']) : intval(date('Y'));
 
@@ -114,20 +122,22 @@ $filtered_laba_bersih = [];
 foreach ($filtered_pendapatan as $k => $v) {
   $filtered_bpp[$k]        = $bpp_per_bulan[$k] ?? 0;
   $filtered_laba_kotor[$k] = $laba_kotor_per_bulan[$k] ?? 0;
-  $filtered_operasional[$k]= $operasional_per_bulan[$k] ?? 0;
-  $filtered_laba_bersih[$k]= $laba_bersih_per_bulan[$k] ?? 0;
+  $filtered_operasional[$k] = $operasional_per_bulan[$k] ?? 0;
+  $filtered_laba_bersih[$k] = $laba_bersih_per_bulan[$k] ?? 0;
 }
 ?>
 
 <!DOCTYPE html>
 <html lang="id">
+
 <head>
-  <meta charset="UTF-8"/>
-  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Laporan Laba Rugi - Fayyfir</title>
-  <link href="https://cdn.jsdelivr.net/npm/tailwindcss@2.2.19/dist/tailwind.min.css" rel="stylesheet"/>
+  <link href="https://cdn.jsdelivr.net/npm/tailwindcss@2.2.19/dist/tailwind.min.css" rel="stylesheet" />
   <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined" rel="stylesheet">
 </head>
+
 <body class="bg-gray-100 text-gray-800 min-h-screen">
   <header class="bg-gray-900 text-white py-4 px-6 fixed top-0 left-0 right-0 z-40">
     <div class="flex justify-between items-center">
@@ -218,11 +228,11 @@ foreach ($filtered_pendapatan as $k => $v) {
       <form action="laporan-laba-rugi-pdf-custom.php" method="get" target="_blank" class="space-y-4">
         <div>
           <label for="start_date" class="block text-sm font-medium">Dari Tanggal</label>
-          <input type="date" name="start_date" id="start_date" required class="w-full border px-3 py-2 rounded"/>
+          <input type="date" name="start_date" id="start_date" required class="w-full border px-3 py-2 rounded" />
         </div>
         <div>
           <label for="end_date" class="block text-sm font-medium">Sampai Tanggal</label>
-          <input type="date" name="end_date" id="end_date" required class="w-full border px-3 py-2 rounded"/>
+          <input type="date" name="end_date" id="end_date" required class="w-full border px-3 py-2 rounded" />
         </div>
         <div class="flex justify-end gap-2 mt-4">
           <button type="button" id="closeModal" class="bg-gray-500 hover:bg-gray-600 text-white px-4 py-2 rounded text-sm">Batal</button>
@@ -241,4 +251,5 @@ foreach ($filtered_pendapatan as $k => $v) {
     closeModalBtn.addEventListener('click', () => modal.classList.add('hidden'));
   </script>
 </body>
+
 </html>

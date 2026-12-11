@@ -1,7 +1,7 @@
 <?php
 session_start();
 require "../../config.php";
-$conn = $conn2;
+$conn = get_conn2();
 
 if (!isset($_SESSION["user_id"])) {
   header("Location: ../../login");
@@ -20,9 +20,14 @@ if ($id <= 0 && !$kode_produksi) {
 $id_penampungan_target = 0;
 if ($kode_produksi) {
   // Jika membuka spesifik sub-batch kode_produksi, cek apakah sub-batch tersebut dari Penampungan Gabungan
-  $resPnd = $conn->query("SELECT id_penampungan FROM bb_proses_detail WHERE kode_produksi = '" . $conn->real_escape_string($kode_produksi) . "' AND id_penampungan IS NOT NULL AND id_penampungan > 0 LIMIT 1");
+  $resPnd = $conn->query("SELECT id_penampungan, id_pembelian FROM bb_proses_detail WHERE kode_produksi = '" . $conn->real_escape_string($kode_produksi) . "' LIMIT 1");
   if ($resPnd && $rPd = $resPnd->fetch_assoc()) {
-    $id_penampungan_target = (int)$rPd['id_penampungan'];
+    if (!empty($rPd['id_penampungan']) && (int)$rPd['id_penampungan'] > 0) {
+      $id_penampungan_target = (int)$rPd['id_penampungan'];
+    }
+    if ($id <= 0 && !empty($rPd['id_pembelian'])) {
+      $id = (int)$rPd['id_pembelian'];
+    }
   }
 } else if ($id > 0) {
   // Jika membuka ringkasan umum pembelian tanpa kode_produksi spesifik
@@ -41,8 +46,8 @@ if ($id_penampungan_target > 0) {
             MAX(bm.nama_bahan) as bahan_nama,
             MAX(bm.satuan) as bahan_satuan,
             SUM(pa.berat_awal) as berat_awal,
-            SUM(pa.berat_awal * pa.harga_per_kg) as total_modal,
-            SUM(pa.berat_awal * pa.harga_per_kg) / SUM(pa.berat_awal) as harga_per_kg,
+            SUM(pa.berat_awal * COALESCE(pa.harga_per_kg, 0)) as total_modal,
+            SUM(pa.berat_awal * COALESCE(pa.harga_per_kg, 0)) / NULLIF(SUM(pa.berat_awal), 0) as harga_per_kg,
             COUNT(DISTINCT pa.id_supplier) as total_supplier
         FROM bb_pembelian_awal pa
         JOIN bb_penampungan_detail pnd ON pnd.id_pembelian = pa.id
@@ -54,9 +59,10 @@ if ($id_penampungan_target > 0) {
   $title_display = !empty($data['nama_penampungan']) ? $data['nama_penampungan'] . ' [GABUNGAN]' : 'Penampungan Gabungan';
 } else {
   $query_pembelian = $conn->prepare("
-        SELECT p.*, s.nama_supplier AS supplier_nama, bm.nama_bahan AS bahan_nama, bm.satuan AS bahan_satuan
+        SELECT p.*, s.nama_supplier AS supplier_nama, bm.nama_bahan AS bahan_nama, bm.satuan AS bahan_satuan, c.container_number, c.selling_price AS c_selling_price
         FROM bb_pembelian_awal p
         LEFT JOIN bb_supplier s ON p.id_supplier = s.id
+        LEFT JOIN containers c ON c.id = p.id_kontainer
         LEFT JOIN bb_bahan_master bm ON p.id_bahan = bm.id
         WHERE p.id = ?
     ");
@@ -64,12 +70,26 @@ if ($id_penampungan_target > 0) {
   $query_pembelian->execute();
   $res = $query_pembelian->get_result();
   $data = $res ? $res->fetch_assoc() : null;
-  $title_display = !empty($data['supplier_nama']) ? 'Supplier: ' . $data['supplier_nama'] : ($data['kode_batch'] ?? ('Pembelian #' . $id));
+  $title_display = !empty($data['container_number'])
+    ? 'Kontainer: ' . $data['container_number']
+    : ((($data['sumber_bahan'] ?? '') === 'truk' || !empty($data['truk_no_plat']) || !empty($data['id_truk']))
+        ? 'Truk: ' . (!empty($data['kode_batch']) ? $data['kode_batch'] : ($data['truk_no_plat'] ?: 'Truk'))
+        : (!empty($data['kode_batch'])
+            ? 'Supplier: ' . $data['kode_batch']
+            : (!empty($data['supplier_nama']) ? 'Supplier: ' . $data['supplier_nama'] : ('Pembelian #' . $id))));
 }
 
 if (!$data) {
   header("Location: index?error=notfound");
   exit();
+}
+
+$id_bahan = (int)($data['id_bahan'] ?? 0);
+if ($id_bahan <= 0 && $kode_produksi) {
+  $resBhn = $conn->query("SELECT pa.id_bahan FROM bb_proses_detail pd JOIN bb_pembelian_awal pa ON pa.id = pd.id_pembelian WHERE pd.kode_produksi = '" . $conn->real_escape_string($kode_produksi) . "' LIMIT 1");
+  if ($resBhn && $rb = $resBhn->fetch_assoc()) {
+    $id_bahan = (int)$rb['id_bahan'];
+  }
 }
 
 if (!function_exists('get_stage_name')) {
@@ -100,7 +120,7 @@ if ($id_penampungan_target > 0 || (!$kode_produksi && $id > 0)) {
             MAX(bm.id) as id_bahan,
             MAX(bm.nama_bahan) as nama_bahan,
             MAX(bm.satuan) as satuan,
-            COALESCE(MAX(pd.metode_produksi), 'belum_tertimbang') as metode_produksi,
+            COALESCE(MAX(pd.metode_produksi), 'tertimbang') as metode_produksi,
             COALESCE(MAX(pd.status_batch), 'berjalan') as status_batch,
             MAX(pd.hpp_temporary) as hpp_temporary,
             MAX(pd.hpp_final) as hpp_final,
@@ -148,7 +168,7 @@ if ($kode_produksi) {
   // Jika membuka spesifik sub-batch kode_produksi
   $query_log = $conn->prepare("
         SELECT 
-            COALESCE(MAX(pm.nama_proses), 'Persiapan') as nama_proses,
+            COALESCE(MAX(pd.nama_tahap), MAX(pm.nama_proses), IF(pd.tahap_ke=0, 'Persiapan', CONCAT('Tahap ', pd.tahap_ke))) as nama_proses,
             MAX(pd.tanggal_proses) as tanggal_proses,
             pd.tahap_ke,
             SUM(pd.berat_masuk) as berat_masuk,
@@ -173,7 +193,7 @@ if ($kode_produksi) {
   // Jika membuka ringkasan seluruh Penampungan Gabungan
   $query_log = $conn->prepare("
         SELECT 
-            COALESCE(MAX(pm.nama_proses), 'Persiapan') as nama_proses,
+            COALESCE(MAX(pd.nama_tahap), MAX(pm.nama_proses), IF(pd.tahap_ke=0, 'Persiapan', CONCAT('Tahap ', pd.tahap_ke))) as nama_proses,
             MAX(pd.tanggal_proses) as tanggal_proses,
             pd.tahap_ke,
             SUM(pd.berat_masuk) as berat_masuk,
@@ -197,9 +217,9 @@ if ($kode_produksi) {
   $query_log->bind_param("i", $id_penampungan_target);
 } else {
   $query_log = $conn->prepare("
-        SELECT pd.*, pm.nama_proses, pd.id as ids 
+        SELECT pd.*, COALESCE(pd.nama_tahap, pm.nama_proses, IF(pd.tahap_ke=0, 'Persiapan', CONCAT('Tahap ', pd.tahap_ke))) as nama_proses, pd.id as ids 
         FROM bb_proses_detail pd
-        JOIN bb_proses_master pm ON pd.id_proses_master = pm.id
+        LEFT JOIN bb_proses_master pm ON pd.id_proses_master = pm.id
         WHERE pd.id_pembelian = ? AND pd.status IN ('aktif','batal','dihentikan')
         ORDER BY pd.tahap_ke ASC, pd.id ASC
     ");
@@ -253,9 +273,60 @@ while ($row = $result_log->fetch_assoc()) {
   $logs[] = $row;
 }
 
-// Jika ini sub-batch spesifik, gunakan berat_awal milik sub-batch ini jika tersedia
-if (!empty($kode_produksi) && $sub_batch_berat_awal > 0) {
-  $data['berat_awal'] = $sub_batch_berat_awal;
+// Fetch Wadah Tahap untuk sub-batch ini
+$sub_wadah_detail = [];
+if (!empty($kode_produksi)) {
+  $escKp = $conn->real_escape_string($kode_produksi);
+  $conds = ["kode_produksi = '$escKp'"];
+  if ($id_penampungan_target > 0) {
+    $conds[] = "(id_penampungan = $id_penampungan_target AND (kode_produksi IS NULL OR kode_produksi = '' OR kode_produksi = '$escKp'))";
+  }
+  if (!empty($id) && (int)$id > 0) {
+    $conds[] = "(id_pembelian = $id AND (kode_produksi IS NULL OR kode_produksi = '' OR kode_produksi = '$escKp'))";
+  }
+  $sqlSWD = "SELECT * FROM bb_wadah_tahap WHERE (" . implode(" OR ", $conds) . ") ORDER BY id ASC";
+  $resSWD = $conn->query($sqlSWD);
+  if ($resSWD) {
+    while ($rSwd = $resSWD->fetch_assoc()) {
+      $sub_wadah_detail[] = $rSwd;
+    }
+  }
+}
+
+
+// Penentuan Berat Awal:
+// Sesuai aturan:
+// - Pada metode belum_tertimbang:
+//   * Mode supplier tertentu: gunakan seluruh total berat pada supplier tersebut (bb_pembelian_awal)
+//   * Mode stok gabungan: gunakan seluruh total berat dari gabungan supplier tersebut (bb_penampungan_detail)
+// - Pada metode tertimbang:
+//   * Jika sub-batch spesifik, gunakan berat_awal milik sub-batch ini jika tersedia
+if ($batch_metode === 'belum_tertimbang') {
+  if ($id_penampungan_target > 0) {
+    // Mode stok gabungan: seluruh total berat dari gabungan supplier tersebut
+    $resPenTot = $conn->query("
+      SELECT COALESCE(SUM(pnd.berat_masuk), SUM(pa.berat_awal), 0) as tot_berat
+      FROM bb_penampungan_detail pnd
+      JOIN bb_pembelian_awal pa ON pa.id = pnd.id_pembelian
+      WHERE pnd.id_penampungan = $id_penampungan_target
+    ");
+    if ($resPenTot && $rPt = $resPenTot->fetch_assoc()) {
+      $data['berat_awal'] = (float)$rPt['tot_berat'];
+    }
+  } else {
+    // Mode supplier tertentu: total berat pada supplier tersebut
+    if (!empty($id)) {
+      $resSupTot = $conn->query("SELECT berat_awal FROM bb_pembelian_awal WHERE id = $id LIMIT 1");
+      if ($resSupTot && $rSt = $resSupTot->fetch_assoc()) {
+        $data['berat_awal'] = (float)$rSt['berat_awal'];
+      }
+    }
+  }
+} else {
+  // Metode tertimbang: jika ini sub-batch spesifik, gunakan berat_awal milik sub-batch ini jika tersedia
+  if (!empty($kode_produksi) && $sub_batch_berat_awal > 0) {
+    $data['berat_awal'] = $sub_batch_berat_awal;
+  }
 }
 $berat_awal = (float)($data['berat_awal'] ?? 0);
 
@@ -277,98 +348,167 @@ if (empty($kode_produksi) && $id_penampungan_target > 0 && !empty($subBatchesLis
   }
 }
 
-// Supplier & Total Modal Sub-Batch
-$suppliers = [];
+// Perhitungan Harga Beli Awal (Rata-rata) / Metode WAC
+$harga_beli = 0;
 $total_modal_sub = 0;
-if ($id_penampungan_target > 0 && !$kode_produksi) {
-  $query_suppliers = $conn->query("
-        SELECT 
-            s.nama_supplier,
-            SUM(pa.berat_awal) as berat_digunakan,
-            pa.harga_per_kg,
-            SUM(pa.berat_awal * pa.harga_per_kg) as total_harga
-        FROM bb_pembelian_awal pa
-        JOIN bb_penampungan_detail pnd ON pnd.id_pembelian = pa.id
-        JOIN bb_supplier s ON s.id = pa.id_supplier
-        WHERE pnd.id_penampungan = $id_penampungan_target
-        GROUP BY pa.id_supplier, pa.harga_per_kg
-    ");
-  while ($row_s = $query_suppliers->fetch_assoc()) {
-    $suppliers[] = $row_s;
-    $total_modal_sub += (float)$row_s['total_harga'];
+$is_kontainer_source = false;
+$is_gabungan_kontainer = false;
+$kontainer_label_info = '';
+
+// 1. CEK KHUSUS BATCH DENGAN KODE PRODUKSI
+if ($kode_produksi) {
+  // Cek apakah batch ini bersumber dari Kontainer Pembelian (Khusus Arang Batok)
+  $resKontainerCheck = $conn->query("
+    SELECT 
+        COUNT(DISTINCT COALESCE(pd.id_kontainer, pa.id_kontainer)) as total_kontainer_unik,
+        SUM(pd.berat_masuk) as total_berat_kontainer,
+        SUM(pd.berat_masuk * COALESCE(c.selling_price, pa.harga_per_kg, 0)) as total_modal_kontainer,
+        SUM(pd.berat_masuk * COALESCE(c.selling_price, pa.harga_per_kg, 0)) / NULLIF(SUM(pd.berat_masuk), 0) as wac_selling_price,
+        MAX(COALESCE(c.selling_price, pa.harga_per_kg, 0)) as single_selling_price,
+        GROUP_CONCAT(DISTINCT c.container_number SEPARATOR ', ') as container_numbers
+    FROM bb_proses_detail pd
+    LEFT JOIN bb_pembelian_awal pa ON pa.id = pd.id_pembelian
+    LEFT JOIN containers c ON c.id = COALESCE(pd.id_kontainer, pa.id_kontainer)
+    WHERE pd.kode_produksi = '" . $conn->real_escape_string($kode_produksi) . "'
+      AND pd.tahap_ke = 0
+      AND (pd.id_kontainer IS NOT NULL OR pa.id_kontainer IS NOT NULL)
+  ");
+  $rKc = $resKontainerCheck ? $resKontainerCheck->fetch_assoc() : null;
+  if ($rKc && (int)$rKc['total_kontainer_unik'] > 0) {
+    $is_kontainer_source = true;
+    if ((int)$rKc['total_kontainer_unik'] > 1) {
+      // Khusus Arang: Jika gabungan maka terapkan metode WAC dari harga jual kontainer
+      $is_gabungan_kontainer = true;
+      $harga_beli = (float)($rKc['wac_selling_price'] ?? 0);
+      $total_modal_sub = (float)($rKc['total_modal_kontainer'] ?? 0);
+      $kontainer_label_info = 'WAC Harga Jual Kontainer Gabungan (' . ($rKc['container_numbers'] ?? '') . ')';
+    } else {
+      // Khusus Arang: Jika kontainer tunggal maka ambil dari harga jual kontainer
+      $harga_beli = (float)($rKc['single_selling_price'] ?? 0);
+      $total_modal_sub = (float)($rKc['total_modal_kontainer'] ?? 0);
+      $kontainer_label_info = 'Harga Jual Kontainer (' . ($rKc['container_numbers'] ?? '') . ')';
+    }
   }
-} elseif ($kode_produksi) {
-  // Cek apakah sub-batch ini berasal dari Penampungan Gabungan
-  $resPenCheck = $conn->query("SELECT MAX(id_penampungan) as id_penampungan FROM bb_proses_detail WHERE kode_produksi = '" . $conn->real_escape_string($kode_produksi) . "' AND id_penampungan IS NOT NULL AND id_penampungan > 0");
-  $sub_pen_id = (int)($resPenCheck ? ($resPenCheck->fetch_assoc()['id_penampungan'] ?? 0) : 0);
 
-  if ($sub_pen_id > 0) {
-    // Ambil total intake tahap 0 untuk sub-batch ini
-    $resInt = $conn->query("SELECT SUM(berat_masuk) as total_intake FROM bb_proses_detail WHERE kode_produksi = '" . $conn->real_escape_string($kode_produksi) . "' AND tahap_ke = 0 AND status IN ('aktif','batal','dihentikan')");
-    $sub_intake = (float)($resInt ? ($resInt->fetch_assoc()['total_intake'] ?? 0) : 0);
+  // Jika bukan kontainer, cek apakah sub-batch ini berasal dari Penampungan Gabungan Supplier
+  if ($harga_beli <= 0) {
+    $resPenCheck = $conn->query("SELECT MAX(id_penampungan) as id_penampungan FROM bb_proses_detail WHERE kode_produksi = '" . $conn->real_escape_string($kode_produksi) . "' AND id_penampungan IS NOT NULL AND id_penampungan > 0");
+    $sub_pen_id = (int)($resPenCheck ? ($resPenCheck->fetch_assoc()['id_penampungan'] ?? 0) : 0);
 
-    // Ambil total isi penampungan gabungan
-    $resPenTot = $conn->query("SELECT SUM(berat_masuk) as total_pen_masuk FROM bb_penampungan_detail WHERE id_penampungan = $sub_pen_id");
-    $total_pen_masuk = (float)($resPenTot ? ($resPenTot->fetch_assoc()['total_pen_masuk'] ?? 0) : 0);
-
-    if ($total_pen_masuk > 0 && $sub_intake > 0) {
-      $query_suppliers = $conn->query("
+    if ($sub_pen_id > 0) {
+      $resWacSubPen = $conn->query("
         SELECT 
-            s.nama_supplier,
-            pnd.berat_masuk as pen_berat_masuk,
-            pa.harga_per_kg
+            SUM(pnd.berat_masuk * COALESCE(pa.harga_per_kg, 0)) / NULLIF(SUM(pnd.berat_masuk), 0) as wac_harga
         FROM bb_penampungan_detail pnd
         JOIN bb_pembelian_awal pa ON pa.id = pnd.id_pembelian
-        JOIN bb_supplier s ON s.id = pa.id_supplier
         WHERE pnd.id_penampungan = $sub_pen_id
       ");
-      while ($row_s = $query_suppliers->fetch_assoc()) {
-        $prop = (float)$row_s['pen_berat_masuk'] / $total_pen_masuk;
-        $berat_digunakan = round($sub_intake * $prop, 2);
-        $total_harga = round($berat_digunakan * (float)$row_s['harga_per_kg'], 2);
-
-        $suppliers[] = [
-          'nama_supplier'   => $row_s['nama_supplier'],
-          'berat_digunakan' => $berat_digunakan,
-          'harga_per_kg'    => (float)$row_s['harga_per_kg'],
-          'total_harga'     => $total_harga
-        ];
-        $total_modal_sub += $total_harga;
+      if ($resWacSubPen && $rwSp = $resWacSubPen->fetch_assoc()) {
+        $harga_beli = (float)($rwSp['wac_harga'] ?? 0);
       }
     }
   }
 
-  if (empty($suppliers)) {
-    $query_suppliers = $conn->prepare("
-        SELECT 
-            s.nama_supplier,
-            SUM(pd.berat_masuk) as berat_digunakan,
-            pa.harga_per_kg,
-            (SUM(pd.berat_masuk) * pa.harga_per_kg) as total_harga
-        FROM bb_proses_detail pd
-        JOIN bb_pembelian_awal pa ON pd.id_pembelian = pa.id
-        JOIN bb_supplier s ON pa.id_supplier = s.id
-        WHERE pd.kode_produksi = ? AND pd.status IN ('aktif','batal','dihentikan')
-          AND pd.tahap_ke = 0
-        GROUP BY pa.id_supplier, pa.harga_per_kg
+  // Jika bukan dari penampungan gabungan atau belum dapat harga, ambil dari pembelian sub-batch tahap persiapan
+  if ($harga_beli <= 0) {
+    $resBatchPrice = $conn->query("
+      SELECT 
+          SUM(pd.berat_masuk * COALESCE(pa.harga_per_kg, 0)) as total_modal_batch,
+          SUM(pd.berat_masuk) as total_berat_batch,
+          SUM(pd.berat_masuk * COALESCE(pa.harga_per_kg, 0)) / NULLIF(SUM(pd.berat_masuk), 0) as avg_harga_batch
+      FROM bb_proses_detail pd
+      JOIN bb_pembelian_awal pa ON pd.id_pembelian = pa.id
+      WHERE pd.kode_produksi = '" . $conn->real_escape_string($kode_produksi) . "'
+        AND pd.status IN ('aktif','batal','dihentikan')
+        AND pd.tahap_ke = 0
     ");
-    $query_suppliers->bind_param("s", $kode_produksi);
-    $query_suppliers->execute();
-    $res_suppliers = $query_suppliers->get_result();
-    while ($row_s = $res_suppliers->fetch_assoc()) {
-      $suppliers[] = $row_s;
-      $total_modal_sub += (float)$row_s['total_harga'];
+    if ($resBatchPrice && $rBp = $resBatchPrice->fetch_assoc()) {
+      $total_modal_sub = (float)($rBp['total_modal_batch'] ?? 0);
+      $harga_beli = (float)($rBp['avg_harga_batch'] ?? 0);
+    }
+  }
+
+  // Cek fallback ke hpp_temporary sub-batch jika ada
+  if ($harga_beli <= 0 && $hpp_temp_val > 0) {
+    $harga_beli = $hpp_temp_val;
+  }
+} elseif ($id_penampungan_target > 0) {
+  // 2. CEK PENAMPUNGAN TARGET GABUNGAN (SUPPLIER / KONTAINER)
+  $resWacPen = $conn->query("
+        SELECT 
+            SUM(pnd.berat_masuk * COALESCE(c.selling_price, pa.harga_per_kg, 0)) as total_modal_pen,
+            SUM(pnd.berat_masuk) as total_berat_pen,
+            SUM(pnd.berat_masuk * COALESCE(c.selling_price, pa.harga_per_kg, 0)) / NULLIF(SUM(pnd.berat_masuk), 0) as wac_harga,
+            COUNT(DISTINCT c.id) as total_c,
+            GROUP_CONCAT(DISTINCT c.container_number SEPARATOR ', ') as container_numbers
+        FROM bb_penampungan_detail pnd
+        JOIN bb_pembelian_awal pa ON pa.id = pnd.id_pembelian
+        LEFT JOIN containers c ON c.id = pa.id_kontainer
+        WHERE pnd.id_penampungan = $id_penampungan_target
+    ");
+  if ($resWacPen && $rwPen = $resWacPen->fetch_assoc()) {
+    $total_modal_sub = (float)($rwPen['total_modal_pen'] ?? 0);
+    $harga_beli = (float)($rwPen['wac_harga'] ?? 0);
+    if ((int)($rwPen['total_c'] ?? 0) > 0) {
+      $is_kontainer_source = true;
+      $is_gabungan_kontainer = ((int)$rwPen['total_c'] > 1);
+      $kontainer_label_info = $is_gabungan_kontainer
+        ? 'WAC Harga Jual Kontainer Gabungan (' . ($rwPen['container_numbers'] ?? '') . ')'
+        : 'Harga Jual Kontainer (' . ($rwPen['container_numbers'] ?? '') . ')';
+    }
+  }
+} else {
+  // 3. PEMBELIAN TUNGGAL (BISA KONTAINER ATAU SUPPLIER)
+  if (!empty($data['id_kontainer']) || !empty($data['c_selling_price'])) {
+    $is_kontainer_source = true;
+    $sp = (float)($data['c_selling_price'] ?? 0);
+    if ($sp > 0) {
+      $harga_beli = $sp;
+      $total_modal_sub = $berat_awal * $sp;
+      $kontainer_label_info = 'Harga Jual Kontainer (' . ($data['container_number'] ?? '') . ')';
     }
   }
 }
 
-if ($total_modal_sub > 0) {
-  $total_modal = $total_modal_sub;
-} else {
-  $total_modal = isset($data["total_modal"]) ? (float)$data["total_modal"] : ($berat_awal * (float)($data["harga_per_kg"] ?? 0));
+// Fallback jika belum terisi dari data pembelian awal terkait
+if ($harga_beli <= 0 && !empty($data['harga_per_kg']) && (float)$data['harga_per_kg'] > 0) {
+  $harga_beli = (float)$data['harga_per_kg'];
 }
 
-$harga_beli = ($berat_awal > 0) ? ($total_modal / $berat_awal) : (float)($data["harga_per_kg"] ?? 0);
+// METODE WAC FALLBACK: Jika harga beli masih 0 / belum diketahui, hitung WAC dari seluruh riwayat pembelian bahan ini
+if ($harga_beli <= 0 && $id_bahan > 0) {
+  $resWacBahan = $conn->query("
+    SELECT SUM(berat_awal * harga_per_kg) / NULLIF(SUM(berat_awal), 0) as wac_harga
+    FROM bb_pembelian_awal
+    WHERE id_bahan = $id_bahan AND harga_per_kg > 0
+  ");
+  if ($resWacBahan && $rwB = $resWacBahan->fetch_assoc()) {
+    $harga_beli = (float)($rwB['wac_harga'] ?? 0);
+  }
+
+  if ($harga_beli <= 0) {
+    $resLatestPrice = $conn->query("
+      SELECT harga_per_kg
+      FROM bb_pembelian_awal
+      WHERE id_bahan = $id_bahan AND harga_per_kg > 0
+      ORDER BY tanggal_pembelian DESC, id DESC LIMIT 1
+    ");
+    if ($resLatestPrice && $rwLp = $resLatestPrice->fetch_assoc()) {
+      $harga_beli = (float)$rwLp['harga_per_kg'];
+    }
+  }
+}
+
+// Total modal bahan untuk kalkulasi HPP
+if ($batch_metode === 'belum_tertimbang') {
+  $total_modal = $berat_awal * $harga_beli;
+} elseif ($total_modal_sub > 0) {
+  $total_modal = $total_modal_sub;
+} elseif ($berat_awal > 0 && $harga_beli > 0) {
+  $total_modal = $berat_awal * $harga_beli;
+} else {
+  $total_modal = isset($data["total_modal"]) && (float)$data["total_modal"] > 0 ? (float)$data["total_modal"] : ($berat_awal * $harga_beli);
+}
 
 // Deteksi apakah batch ini dibatalkan atau dihentikan dari record status
 if ($kode_produksi) {
@@ -485,6 +625,11 @@ include "../partials/navbar.php";
     <div class="bg-white p-6 rounded-2xl shadow-sm border border-gray-100">
       <p class="text-sm text-gray-500 mb-1">Harga Beli Awal (Rata-rata)</p>
       <p class="text-xl font-bold text-gray-900">Rp <?= number_format($harga_beli, 0, ',', '.') ?> / <?= htmlspecialchars($data['bahan_satuan'] ?? 'Kg') ?></p>
+      <?php if (!empty($kontainer_label_info)): ?>
+        <span class="inline-block mt-1 text-[11px] font-semibold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded">
+          <?= htmlspecialchars($kontainer_label_info) ?>
+        </span>
+      <?php endif; ?>
     </div>
     <div class="bg-white p-6 rounded-2xl shadow-sm border border-gray-100">
       <p class="text-sm text-gray-500 mb-1">Kenaikan HPP (Akibat Susut)</p>
@@ -500,11 +645,7 @@ include "../partials/navbar.php";
     </div>
   </div>
 
-  <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
-    <div class="bg-white p-6 rounded-2xl shadow-sm border border-gray-100">
-      <p class="text-sm text-gray-500 mb-1">Total Modal Bahan</p>
-      <p class="text-xl font-bold text-gray-900">Rp <?= number_format($total_modal, 0, ',', '.') ?></p>
-    </div>
+  <div class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
     <div class="bg-white p-6 rounded-2xl shadow-sm border border-gray-100">
       <p class="text-sm text-gray-500 mb-1">Total Berat Awal</p>
       <p class="text-xl font-bold text-gray-900"><?= number_format($data['berat_awal'], 0, ',', '.') ?> <?= htmlspecialchars($data['bahan_satuan'] ?? 'Kg') ?></p>
@@ -523,34 +664,69 @@ include "../partials/navbar.php";
     </div>
   </div>
 
-  <!-- Rincian Bahan Baku (Khusus Batch) -->
-  <?php if ($kode_produksi && count($suppliers) > 0 && !$is_all_suppliers): ?>
-    <div class="bg-white shadow-sm rounded-xl overflow-hidden border border-gray-200 mb-8">
-      <div class="p-4 bg-gray-50 border-b border-gray-200">
-        <h3 class="font-semibold text-gray-800">Rincian Bahan Baku (Berdasarkan Supplier)</h3>
+  <!-- Section Wadah Penampung Tahap / Stok Intermediate (WIP) -->
+  <?php if (!empty($kode_produksi)): ?>
+    <div class="bg-white shadow-sm rounded-xl overflow-hidden border border-gray-200 mb-8 p-5">
+      <div class="flex flex-col sm:flex-row justify-between sm:items-center gap-3 pb-4 border-b border-gray-100 mb-4">
+        <div>
+          <h3 class="font-bold text-gray-800 text-sm flex items-center gap-2">
+            <span class="material-symbols-outlined text-amber-600 text-lg">inventory_2</span>
+            Wadah Penampung Tahap & Stok Intermediate (WIP)
+          </h3>
+          <p class="text-xs text-gray-500 mt-0.5">Penampungan stok terpusat hasil timbang tahap dalam satuan Kg (misal: Crusher ditampung untuk persiapan Mixer)</p>
+        </div>
+        <button onclick="openBuatWadahModal('<?= htmlspecialchars(addslashes($kode_produksi)) ?>', <?= $id ?>)"
+          class="px-3.5 py-1.5 bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-xs font-bold shadow-sm transition inline-flex items-center gap-1.5 self-start sm:self-auto">
+          <span class="material-symbols-outlined text-sm">inventory_2</span>
+          + Buat Wadah Tahap
+        </button>
       </div>
-      <div class="overflow-x-auto">
-        <table class="min-w-full divide-y divide-gray-200 text-sm">
-          <thead class="bg-gray-100 text-gray-700 font-semibold">
-            <tr>
-              <th class="px-6 py-3 text-left">Supplier</th>
-              <th class="px-6 py-3 text-right">Kuantitas Digunakan (<?= htmlspecialchars($data['bahan_satuan'] ?? 'Kg') ?>)</th>
-              <th class="px-6 py-3 text-right">Harga Beli / <?= htmlspecialchars($data['bahan_satuan'] ?? 'Kg') ?></th>
-              <th class="px-6 py-3 text-right">Subtotal Modal</th>
-            </tr>
-          </thead>
-          <tbody class="divide-y divide-gray-100">
-            <?php foreach ($suppliers as $s): ?>
-              <tr>
-                <td class="px-6 py-4 text-gray-900"><?= htmlspecialchars($s['nama_supplier']) ?></td>
-                <td class="px-6 py-4 text-right font-medium"><?= number_format($s['berat_digunakan'], 0, ',', '.') ?> <?= htmlspecialchars($data['bahan_satuan'] ?? 'Kg') ?></td>
-                <td class="px-6 py-4 text-right">Rp <?= number_format($s['harga_per_kg'], 0, ',', '.') ?></td>
-                <td class="px-6 py-4 text-right font-bold text-gray-900">Rp <?= number_format($s['total_harga'], 0, ',', '.') ?></td>
-              </tr>
-            <?php endforeach; ?>
-          </tbody>
-        </table>
-      </div>
+
+      <?php if (!empty($sub_wadah_detail)): ?>
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          <?php foreach ($sub_wadah_detail as $w): ?>
+            <div class="bg-amber-50/50 border border-amber-200 rounded-xl p-4 flex flex-col justify-between hover:shadow-xs transition">
+              <div>
+                <div class="flex items-center justify-between mb-2">
+                  <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300 uppercase">
+                    Tahap: <?= htmlspecialchars($w['nama_tahap']) ?>
+                  </span>
+                  <span class="text-[10px] text-gray-400 font-mono">ID #<?= $w['id'] ?></span>
+                </div>
+                <h4 class="font-bold text-gray-900 text-sm mb-1"><?= htmlspecialchars($w['nama_wadah']) ?></h4>
+                <div class="my-3 p-3 bg-white rounded-lg border border-amber-200">
+                  <p class="text-[11px] text-gray-500">Sisa Stok Tersedia:</p>
+                  <p class="text-xl font-extrabold text-amber-900 mt-0.5">
+                    <?= number_format($w['stok_tersedia'], 0, ',', '.') ?> <span class="text-xs text-gray-600 font-semibold"><?= htmlspecialchars($data['bahan_satuan'] ?? 'Kg') ?></span>
+                  </p>
+                </div>
+                <div class="grid grid-cols-2 gap-2 text-[11px] text-gray-600 border-t border-amber-100 pt-2">
+                  <div>
+                    <span class="text-gray-400 block">Total Masuk:</span>
+                    <strong class="text-gray-800"><?= number_format($w['total_masuk'], 0, ',', '.') ?> Kg</strong>
+                  </div>
+                  <div>
+                    <span class="text-gray-400 block">Total Terpakai:</span>
+                    <strong class="text-gray-800"><?= number_format($w['total_keluar'], 0, ',', '.') ?> Kg</strong>
+                  </div>
+                </div>
+              </div>
+              <div class="mt-3 pt-2 border-t border-amber-100 flex justify-between items-center">
+                <button onclick="viewMutasiWadah(<?= $w['id'] ?>)" class="text-xs text-amber-800 hover:text-amber-950 font-bold hover:underline inline-flex items-center gap-1">
+                  <span class="material-symbols-outlined text-sm">history</span>
+                  Riwayat Mutasi
+                </button>
+              </div>
+            </div>
+          <?php endforeach; ?>
+        </div>
+      <?php else: ?>
+        <div class="p-6 text-center bg-gray-50 rounded-xl border border-dashed border-gray-200">
+          <span class="material-symbols-outlined text-gray-400 text-3xl mb-1">inventory_2</span>
+          <p class="text-xs font-semibold text-gray-600">Belum ada wadah penampung stok tahap yang dibuat untuk sub-batch ini.</p>
+          <p class="text-[11px] text-gray-400 mt-0.5">Klik tombol "+ Buat Wadah Tahap" di atas jika tahap ini (misal Crusher) ingin ditampung stoknya dalam satuan Kg.</p>
+        </div>
+      <?php endif; ?>
     </div>
   <?php endif; ?>
 
@@ -576,7 +752,6 @@ include "../partials/navbar.php";
               <th class="px-6 py-3 text-right">Berat Masuk</th>
               <th class="px-6 py-3 text-right">Hasil (Keluar)</th>
               <th class="px-6 py-3 text-right">Susut</th>
-              <th class="px-6 py-3 text-right">% Susut</th>
               <th class="px-6 py-3">Catatan</th>
             </tr>
           </thead>
@@ -596,22 +771,18 @@ include "../partials/navbar.php";
               }
 
               // Format Berat Keluar
-              $displayKeluar = number_format($keluarVal, 0, ',', '.') . ' ' . htmlspecialchars($data['bahan_satuan'] ?? 'Kg');
+              if ($isBelumTertimbang && $tahapKe === 0) {
+                $displayKeluar = '<span class="text-amber-600 text-xs font-semibold">(Tidak Diketahui)</span>';
+              } else {
+                $displayKeluar = number_format($keluarVal, 0, ',', '.') . ' ' . htmlspecialchars($data['bahan_satuan'] ?? 'Kg');
+              }
 
-              // Format Susut & % Susut
+              // Format Susut
               if ($isBelumTertimbang && $tahapKe <= 1) {
                 $displaySusut = '<span class="text-amber-600 text-xs font-semibold">(Tidak Diketahui)</span>';
-                $displayPct = '-';
               } else {
                 $susutVal = ((float)$log['penyusutan'] > 0) ? (float)$log['penyusutan'] : max(0, $masukVal - $keluarVal);
                 $displaySusut = '<span class="text-red-600 font-bold">' . number_format($susutVal, 0, ',', '.') . ' ' . htmlspecialchars($data['bahan_satuan'] ?? 'Kg') . '</span>';
-
-                if ($masukVal > 0 && $susutVal > 0) {
-                  $pct = ($susutVal / $masukVal) * 100;
-                  $displayPct = '<span class="text-red-500 font-semibold">' . number_format($pct, 1, ',', '.') . '%</span>';
-                } else {
-                  $displayPct = '0%';
-                }
               }
 
               // Tanggal Format
@@ -638,9 +809,6 @@ include "../partials/navbar.php";
                 </td>
                 <td class="px-6 py-4 text-right">
                   <?= $displaySusut ?>
-                </td>
-                <td class="px-6 py-4 text-right text-xs">
-                  <?= $displayPct ?>
                 </td>
                 <td class="px-6 py-4 text-xs text-gray-500 italic">
                   <?= htmlspecialchars($log['catatan'] ?? '-') ?>
@@ -819,7 +987,7 @@ include "../partials/navbar.php";
               new Intl.NumberFormat('id-ID').format(masukVal) + ' ' + data.satuan;
 
             let beratKeluar = (isBelumTertimbang && tahapKe === 0) ?
-              '<span class="text-amber-700 italic text-xs">(Belum Tertimbang)</span>' :
+              '<span class="text-amber-600 text-xs font-semibold">(Tidak Diketahui)</span>' :
               new Intl.NumberFormat('id-ID').format(keluarVal) + ' ' + data.satuan;
 
             let susutDisplay;
@@ -872,6 +1040,249 @@ include "../partials/navbar.php";
       closeDetailModal();
     }
   });
+
+  // Wadah Tahap Modal Handlers
+  function openBuatWadahModal(kodeSub, idPembelian) {
+    document.getElementById('bw_kode_produksi').value = kodeSub;
+    document.getElementById('bw_id_pembelian').value = idPembelian;
+    document.getElementById('bw_display_kode').textContent = kodeSub;
+    document.getElementById('bw_nama_tahap').value = '';
+    document.getElementById('bw_nama_wadah').value = '';
+    if (document.getElementById('bw_berat_per_karung')) {
+      document.getElementById('bw_berat_per_karung').value = '1';
+    }
+    document.getElementById('bw_catatan').value = '';
+    document.getElementById('bw_alert').classList.add('hidden');
+    document.getElementById('modalBuatWadah').classList.remove('hidden');
+    setTimeout(() => document.getElementById('bw_nama_tahap').focus(), 100);
+  }
+
+  function closeBuatWadahModal() {
+    document.getElementById('modalBuatWadah').classList.add('hidden');
+  }
+
+  function setWadahTahap(namaTahap) {
+    document.getElementById('bw_nama_tahap').value = namaTahap;
+    document.getElementById('bw_nama_wadah').value = 'Wadah ' + namaTahap;
+  }
+
+  document.getElementById('formBuatWadah')?.addEventListener('submit', function(e) {
+    e.preventDefault();
+    const btn = document.getElementById('btnSubmitWadah');
+    btn.disabled = true;
+    btn.innerHTML = 'Menyimpan...';
+
+    const fd = new FormData(this);
+    fetch('ajax-wadah.php', {
+      method: 'POST',
+      body: fd
+    })
+    .then(r => r.json())
+    .then(res => {
+      btn.disabled = false;
+      btn.innerHTML = '<span class="material-symbols-outlined text-base">save</span> Simpan Wadah';
+      const alertBox = document.getElementById('bw_alert');
+      if (res.success) {
+        alertBox.className = 'mb-3 p-3 rounded-xl text-xs font-semibold bg-green-50 text-green-700 border border-green-200';
+        alertBox.textContent = res.message;
+        alertBox.classList.remove('hidden');
+        setTimeout(() => location.reload(), 1000);
+      } else {
+        alertBox.className = 'mb-3 p-3 rounded-xl text-xs font-semibold bg-red-50 text-red-700 border border-red-200';
+        alertBox.textContent = res.message || 'Gagal menyimpan wadah';
+        alertBox.classList.remove('hidden');
+      }
+    })
+    .catch(() => {
+      btn.disabled = false;
+      btn.innerHTML = '<span class="material-symbols-outlined text-base">save</span> Simpan Wadah';
+      alert('Terjadi kesalahan jaringan.');
+    });
+  });
+
+  // Riwayat Mutasi Wadah
+  function viewMutasiWadah(idWadah) {
+    const modal = document.getElementById('modalMutasiWadah');
+    const tbody = document.getElementById('mutasiWadahBody');
+    const title = document.getElementById('mutasiWadahTitle');
+    tbody.innerHTML = '<tr><td colspan="4" class="px-4 py-6 text-center text-gray-400 italic">Memuat mutasi...</td></tr>';
+    modal.classList.remove('hidden');
+
+    fetch('ajax-wadah.php?action=get_mutasi&id_wadah=' + idWadah)
+      .then(r => r.json())
+      .then(res => {
+        if (res.success && res.mutasi) {
+          title.textContent = `Riwayat Mutasi: ${res.wadah.nama_wadah} (${res.wadah.nama_tahap})`;
+          if (res.mutasi.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="4" class="px-4 py-6 text-center text-gray-400 italic">Belum ada mutasi stok.</td></tr>';
+            return;
+          }
+          tbody.innerHTML = '';
+          res.mutasi.forEach((m, idx) => {
+            const isMasuk = m.tipe === 'masuk';
+            const isKeluar = m.tipe === 'keluar';
+            let badge;
+            if (isMasuk) {
+                badge = '<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-green-100 text-green-800 border border-green-200">Masuk</span>';
+            } else if (isKeluar) {
+                badge = '<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-red-100 text-red-800 border border-red-200">Keluar</span>';
+            } else {
+                badge = '<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">Penyesuaian</span>';
+            }
+            const sign = isMasuk ? '+' : (isKeluar ? '-' : '±');
+            const tr = document.createElement('tr');
+            tr.className = 'hover:bg-gray-50';
+            tr.innerHTML = `
+              <td class="px-4 py-2.5 text-gray-500">${new Date(m.created_at).toLocaleDateString('id-ID', {day:'2-digit', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit'})}</td>
+              <td class="px-4 py-2.5 text-center">${badge}</td>
+              <td class="px-4 py-2.5 text-right font-bold ${isMasuk ? 'text-green-700' : (isKeluar ? 'text-red-700' : 'text-amber-700')}">${sign}${parseFloat(m.jumlah_kg).toLocaleString('id-ID')} Kg</td>
+              <td class="px-4 py-2.5 text-gray-700 text-xs">${m.keterangan || '-'}</td>
+            `;
+            tbody.appendChild(tr);
+          });
+        } else {
+          tbody.innerHTML = '<tr><td colspan="4" class="px-4 py-6 text-center text-red-500">Gagal memuat data mutasi.</td></tr>';
+        }
+      })
+      .catch(() => {
+        tbody.innerHTML = '<tr><td colspan="4" class="px-4 py-6 text-center text-red-500">Kesalahan jaringan.</td></tr>';
+      });
+  }
+
+  function closeMutasiModal() {
+    document.getElementById('modalMutasiWadah').classList.add('hidden');
+  }
 </script>
+
+<!-- Modal Buat Wadah Penampung Tahap -->
+<div id="modalBuatWadah" class="hidden fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-xl w-full max-w-lg overflow-hidden border border-gray-100">
+        <div class="p-5 border-b border-gray-100 flex justify-between items-center bg-amber-50">
+            <div class="flex items-center gap-2.5">
+                <div class="w-9 h-9 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center">
+                    <span class="material-symbols-outlined text-xl">inventory_2</span>
+                </div>
+                <div>
+                    <h3 class="text-base font-bold text-amber-900">Buat Wadah Penampung Tahap</h3>
+                    <p class="text-xs text-amber-700">Sub-Batch: <span id="bw_display_kode" class="font-mono font-bold"></span></p>
+                </div>
+            </div>
+            <button onclick="closeBuatWadahModal()" class="text-gray-400 hover:text-gray-600 rounded-lg p-1 hover:bg-amber-100/50">
+                <span class="material-symbols-outlined">close</span>
+            </button>
+        </div>
+
+        <form id="formBuatWadah" class="p-6 space-y-4">
+            <input type="hidden" name="action" value="create">
+            <input type="hidden" name="kode_produksi" id="bw_kode_produksi">
+            <input type="hidden" name="id_pembelian" id="bw_id_pembelian">
+
+            <div id="bw_alert" class="hidden p-3 rounded-xl text-xs font-semibold"></div>
+
+            <!-- Input Nama Tahap -->
+            <div>
+                <label class="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1">
+                    Nama Tahap <span class="text-red-500">*</span>
+                </label>
+                <input type="text" name="nama_tahap" id="bw_nama_tahap" required
+                    placeholder="Contoh: Crusher, Mixer, Ayak, Blending..."
+                    class="w-full px-3.5 py-2.5 border border-gray-300 rounded-xl text-sm focus:ring-2 focus:ring-amber-500 focus:outline-none transition font-semibold text-gray-800">
+                <p class="text-[11px] text-gray-400 mt-1">Pilih tahapan proses <?= htmlspecialchars($data['bahan_nama'] ?? '') ?> di bawah atau ketik nama tahap:</p>
+                <div class="flex flex-wrap gap-1.5 mt-2">
+                    <?php 
+                    $listTahapPenyusutan = [];
+                    if (!empty($id_bahan) && $id_bahan > 0) {
+                        $resTmPeny = $conn->query("SELECT nama_proses FROM bb_proses_master WHERE id_bahan = $id_bahan ORDER BY urutan_tahap ASC, id ASC");
+                        if ($resTmPeny && $resTmPeny->num_rows > 0) {
+                            while ($rTmP = $resTmPeny->fetch_assoc()) {
+                                $listTahapPenyusutan[] = $rTmP['nama_proses'];
+                            }
+                        }
+                    }
+                    if (empty($listTahapPenyusutan)) {
+                        $namaBhnLower = strtolower($data['bahan_nama'] ?? '');
+                        if (strpos($namaBhnLower, 'arang') !== false || $id_bahan == 1) {
+                            $listTahapPenyusutan = ['Ayak', 'Crusher', 'Mixer', 'Blending', 'Cetak', 'Oven', 'Packing'];
+                        }
+                    }
+                    foreach ($listTahapPenyusutan as $ta): ?>
+                        <button type="button" onclick="setWadahTahap('<?= htmlspecialchars(addslashes($ta)) ?>')"
+                            class="px-2.5 py-1 text-xs font-medium rounded-lg bg-gray-100 hover:bg-amber-100 hover:text-amber-900 text-gray-700 border border-gray-200 transition">
+                            <?= htmlspecialchars($ta) ?>
+                        </button>
+                    <?php endforeach; ?>
+                </div>
+            </div>
+
+            <!-- Nama Wadah -->
+            <div>
+                <label class="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1">
+                    Nama / Label Wadah
+                </label>
+                <input type="text" name="nama_wadah" id="bw_nama_wadah"
+                    placeholder="Misal: Wadah Crusher (Opsional)"
+                    class="w-full px-3.5 py-2.5 border border-gray-300 rounded-xl text-sm focus:ring-2 focus:ring-amber-500 focus:outline-none transition">
+                <input type="hidden" name="berat_per_karung" id="bw_berat_per_karung" value="1">
+                <p class="text-[11px] text-gray-400 mt-1">Stok wadah penampung dicatat murni dalam satuan Kg.</p>
+            </div>
+
+            <!-- Catatan -->
+            <div>
+                <label class="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1">
+                    Catatan (Opsional)
+                </label>
+                <textarea name="catatan" id="bw_catatan" rows="2"
+                    placeholder="Catatan wadah atau penempatan..."
+                    class="w-full px-3.5 py-2 border border-gray-300 rounded-xl text-xs focus:ring-2 focus:ring-amber-500 focus:outline-none transition"></textarea>
+            </div>
+
+            <div class="flex items-center justify-end gap-3 pt-3 border-t border-gray-100">
+                <button type="button" onclick="closeBuatWadahModal()"
+                    class="px-4 py-2 rounded-xl border border-gray-300 text-gray-700 font-semibold text-xs hover:bg-gray-100 transition">
+                    Batal
+                </button>
+                <button type="submit" id="btnSubmitWadah"
+                    class="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs shadow-sm transition">
+                    <span class="material-symbols-outlined text-base">save</span>
+                    Simpan Wadah
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Modal Riwayat Mutasi Wadah -->
+<div id="modalMutasiWadah" class="hidden fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-xl w-full max-w-2xl overflow-hidden border border-gray-100">
+        <div class="p-5 border-b border-gray-100 flex justify-between items-center bg-gray-50">
+            <div class="flex items-center gap-2">
+                <span class="material-symbols-outlined text-amber-600">history</span>
+                <h3 class="text-sm font-bold text-gray-800" id="mutasiWadahTitle">Riwayat Mutasi Wadah</h3>
+            </div>
+            <button onclick="closeMutasiModal()" class="text-gray-400 hover:text-gray-600 rounded-lg p-1">
+                <span class="material-symbols-outlined">close</span>
+            </button>
+        </div>
+        <div class="max-h-96 overflow-y-auto p-4">
+            <table class="min-w-full divide-y divide-gray-200 text-xs">
+                <thead class="bg-gray-50 text-gray-600 uppercase font-semibold text-[10px]">
+                    <tr>
+                        <th class="px-4 py-2.5 text-left">Waktu</th>
+                        <th class="px-4 py-2.5 text-center">Tipe</th>
+                        <th class="px-4 py-2.5 text-right">Jumlah</th>
+                        <th class="px-4 py-2.5 text-left">Keterangan</th>
+                    </tr>
+                </thead>
+                <tbody id="mutasiWadahBody" class="divide-y divide-gray-100 bg-white">
+                </tbody>
+            </table>
+        </div>
+        <div class="p-3 border-t border-gray-100 flex justify-end bg-gray-50">
+            <button onclick="closeMutasiModal()" class="px-4 py-1.5 rounded-lg bg-gray-800 text-white font-semibold text-xs hover:bg-gray-900 transition">
+                Tutup
+            </button>
+        </div>
+    </div>
+</div>
 
 <?php include "../partials/footer.php"; ?>

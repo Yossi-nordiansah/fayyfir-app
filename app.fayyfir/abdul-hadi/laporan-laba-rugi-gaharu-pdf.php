@@ -39,8 +39,8 @@ foreach ($op_items as $op) {
     }
 }
 
-// Pajak PPh Final UMKM 0,25%
-$pph = $total_pendapatan * 0.0025;
+// Pajak PPh 0,25% dari laba bersih sebelum pph
+$pph = $laba_bersih > 0 ? ($laba_bersih * 0.0025) : 0.0;
 $laba_bersih_pph = $laba_bersih - $pph;
 
 // Format angka
@@ -144,11 +144,11 @@ $html = <<<EOD
     <td align="right"><strong>Rp. $laba_bersih_fmt</strong></td>
   </tr>
   <tr>
-    <td>&nbsp;&nbsp;&nbsp;&nbsp;Estimasi PPh Final (0.25%)</td>
+    <td>&nbsp;&nbsp;&nbsp;&nbsp;PPh (0,25%)</td>
     <td align="right">Rp. $pph_fmt</td>
   </tr>
   <tr style="background-color: #c8e6c9;">
-    <td><strong>VI. LABA BERSIH SETELAH ESTIMASI PPh</strong></td>
+    <td><strong>VI. LABA BERSIH SETELAH PPh</strong></td>
     <td style="border-top: 1px solid #444;" align="right"><strong>Rp. $laba_bersih_pph_fmt</strong></td>
   </tr>
 </table>

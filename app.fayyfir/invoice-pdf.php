@@ -9,6 +9,7 @@ if (file_exists("tcpdf/fpdi.php")) {
 }
 
 use setasign\Fpdi\Tcpdf\Fpdi;
+
 require "config.php";
 
 // Ambil ID invoice
@@ -68,7 +69,8 @@ if (!empty($invoice["template_id"])) {
         $template_file_pdf = $candidate_path;
       }
     }
-  } catch (Throwable $e) {}
+  } catch (Throwable $e) {
+  }
 }
 
 if ($template_file_pdf) {
@@ -216,9 +218,6 @@ $html = '
   <tr>
     <td style="background-color: #eee;"><strong>Bank Name :</strong> ' . htmlspecialchars($invoice["bank_name"]) . '</td>
     <td></td>
-  </tr>
-  <tr>
-    <td><br><br><br><strong style="font-size: 12pt; font-style: italic;">Thankyou for your business</strong><br><br><br><br><br></td>
   </tr>
 </table>
 

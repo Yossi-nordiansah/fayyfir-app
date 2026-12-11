@@ -14,8 +14,12 @@ $menus = [
   // ✅ Tambahan menu baru — Buyer
   "buyers" => ["icon" => "user-check", "label" => "Buyer", "url" => "/app.fayyfir/abdul-hadi/belanja-harian/data-buyer/"],
 
+  // ✅ Tambahan menu baru — Karyawan
+  "karyawan" => ["icon" => "id-card", "label" => "Karyawan", "url" => "/app.fayyfir/abdul-hadi/belanja-harian/data-karyawan/"],
+
   "purchases" => ["icon" => "shopping-cart", "label" => "Pembelian", "url" => "/app.fayyfir/abdul-hadi/belanja-harian/pembelian-awal/"],
   "productions" => ["icon" => "factory", "label" => "Produksi", "url" => "/app.fayyfir/abdul-hadi/belanja-harian/proses-produksi/"],
+  "hasil-produksi" => ["icon" => "hasil-produksi", "label" => "Hasil Produksi", "url" => "/app.fayyfir/abdul-hadi/belanja-harian/hasil-produksi/"],
   "sales" => ["icon" => "chart-bar", "label" => "Penjualan", "url" => "/app.fayyfir/abdul-hadi/belanja-harian/penjualan/"],
 ];
 

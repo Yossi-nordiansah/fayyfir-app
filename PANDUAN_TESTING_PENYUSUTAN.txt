@@ -1,0 +1,163 @@
+================================================================================
+           PANDUAN LENGKAP PENGUJIAN (TESTING) FITUR PENYUSUTAN PRODUKSI
+                      PT FAYYFIR SUKSES BERSAMA
+================================================================================
+Dokumen ini berisi langkah-langkah detail pengujian untuk memverifikasi fitur
+perhitungan dan visualisasi penyusutan bahan baku pada modul Proses Produksi.
+
+Daftar URL Halaman yang Diuji:
+1. Kelola Produksi Harian : http://localhost/fayyfirnew/app.fayyfir/abdul-hadi/belanja-harian/proses-produksi/index.php
+2. Detail Produksi Harian : Melalui tombol "Detail" pada salah satu batch di halaman index.php
+
+--------------------------------------------------------------------------------
+SKENARIO 1: PENGUJIAN REALTIME PREVIEW PADA MODAL (+ CATAT AKTIVITAS)
+--------------------------------------------------------------------------------
+Tujuan: Memastikan kalkulasi susut otomatis muncul secara realtime saat mengisi
+input dan output sebelum data disimpan ke database.
+
+Langkah-langkah:
+1. Buka salah satu Detail Produksi Harian (detail-harian.php).
+2. Klik tombol "+ Catat Aktivitas Produksi".
+3. Pilih "Tahap Proses" (misal: Ayak / Crusher).
+4. Pada kolom "Berat Bahan Masuk (Input)", masukkan: 1.000
+5. Lakukan 4 kali uji coba pada kolom "Berat Hasil Timbang Jadi (Output)":
+
+   a. Uji Kasus SUSUT (Bahan Masuk > Hasil Timbang):
+      - Isi Output: 950
+      - HASIL YANG DIHARAPKAN:
+        * Muncul box merah di bawah input bertuliskan "Susut Tahap Ini: 50 Kg (5.0%)".
+        * Pada ringkasan box bawah muncul "Susut (Penyusutan): 50 Kg (5.0%)" dengan ikon trending_down.
+
+   b. Uji Kasus SURPLUS (Hasil Timbang > Bahan Masuk):
+      - Ganti Output: 1.050
+      - HASIL YANG DIHARAPKAN:
+        * Muncul box biru bertuliskan "Surplus Output: +50 Kg (+5.0%)" dengan ikon trending_up.
+
+   c. Uji Kasus PAS / TIDAK ADA SUSUT (Bahan Masuk == Hasil Timbang):
+      - Ganti Output: 1.000
+      - HASIL YANG DIHARAPKAN:
+        * Muncul box hijau bertuliskan "Tidak Ada Susut: 0 Kg (0%)" dengan ikon balance.
+
+   d. Uji Kasus OUTPUT BELUM DIISI (KOSONG):
+      - Kosongkan kolom Output (hapus angkanya).
+      - HASIL YANG DIHARAPKAN:
+        * Box indikator susut otomatis tersembunyi (hidden).
+        * Ringkasan di bawah tidak menampilkan baris susut.
+
+--------------------------------------------------------------------------------
+SKENARIO 2: PENGUJIAN LINTAS WAKTU / HARI (INPUT HARI INI, OUTPUT BESOK / DIEDIT)
+--------------------------------------------------------------------------------
+Tujuan: Memastikan penyusutan tetap terhitung akurat meskipun input dicatat hari
+ini dan hasil timbang (output) baru dimasukkan/diedit beberapa hari kemudian.
+
+Langkah-langkah:
+BAGIAN A: Pencatatan Hari Pertama (Hanya Input, Belum Ada Output)
+1. Buka modal "+ Catat Aktivitas Produksi".
+2. Pilih tahap (misal: Ayak).
+3. Isi "Berat Bahan Masuk (Input)": 1.000 Kg.
+4. Biarkan "Berat Hasil Timbang Jadi (Output)": KOSONG / 0.
+5. Klik "Simpan Aktivitas".
+6. VERIFIKASI PADA HALAMAN DETAIL:
+   * Card Header Penyusutan (di bagian atas) menampilkan:
+     - Judul: "Penyusutan"
+     - Nilai: "Belum Diketahui" (latar kuning amber)
+     - Keterangan: "Isi output/hasil timbang pada tahap yang sudah ada input untuk menghitung penyusutan".
+   * Bagian "Ringkasan Penyusutan Per Tahap":
+     - TIDAK MUNCUL sama sekali (tidak ada card), karena belum ada tahap yang memiliki penyusutan terverifikasi.
+7. VERIFIKASI PADA HALAMAN KELOLA PRODUKSI (index.php):
+   * Kolom "Penyusutan" pada baris batch tersebut menampilkan badge kuning "Menunggu Output".
+   * Card Header "Akumulasi Penyusutan" di atas tabel menampilkan status "Belum Diketahui".
+
+BAGIAN B: Pengeditan Hari Kedua / Susulan (Memasukkan Hasil Timbang)
+1. Kembali ke halaman detail-harian.php pada batch tersebut.
+2. Pada tabel Riwayat Aktivitas Harian, cari baris aktivitas tadi lalu klik tombol "Edit".
+3. Modal "Edit Aktivitas Produksi" akan terbuka.
+4. Perhatikan kolom "Hasil Timbang Jadi (Output)" yang sebelumnya kosong.
+5. Masukkan nilai: 930 Kg.
+6. VERIFIKASI REALTIME MODAL EDIT:
+   * Otomatis muncul box merah: "Susut Tahap Ini: 70 Kg (7.0%)".
+7. Klik tombol "Simpan Perubahan".
+8. VERIFIKASI SETELAH DISIMPAN:
+   * Card Header Penyusutan (atas) berubah menjadi merah:
+     - Nilai: "70 Kg"
+     - Sub-nilai: "7.0% dari input terverifikasi"
+     - Label: "Penyusutan Sementara"
+   * Bagian "Ringkasan Penyusutan Per Tahap" sekarang OTOMATIS MUNCUL:
+     - Card Tahap "Ayak" tampil berlatar merah:
+       * Badge: "📉 Susut"
+       * Input: 1.000 Kg, Output: 930 Kg
+       * Susut: 70 Kg (7.0%)
+     - Tahap lain yang belum ada output TIDAK akan muncul sebagai card.
+9. VERIFIKASI DI HALAMAN INDEX (index.php):
+   * Refresh halaman index.php.
+   * Card Header "Akumulasi Penyusutan" menampilkan: "70 Kg (7.0% dari input)" dengan badge "Sementara".
+   * Kolom "Penyusutan" pada baris batch menampilkan: "70 Kg" dan persentase "7.0%".
+   * Baris Footer (Grand Total Tersisa & Penyusutan) menampilkan "70 Kg" di kolom Penyusutan.
+
+--------------------------------------------------------------------------------
+SKENARIO 3: PENGUJIAN AKUMULASI MULTI-TAHAP (LEBIH DARI 1 TAHAP)
+--------------------------------------------------------------------------------
+Tujuan: Memverifikasi penjumlahan penyusutan dari beberapa tahapan proses yang
+berbeda dalam satu siklus produksi.
+
+Langkah-langkah:
+1. Pada batch yang sama (yang tahap Ayak sudah susut 70 Kg), klik "+ Catat Aktivitas Produksi".
+2. Pilih Tahap ke-2 (misal: "Crusher" atau "Mixer").
+3. Isi Bahan Masuk (Input): 930 Kg.
+4. Isi Hasil Timbang Jadi (Output): 890 Kg (terjadi susut 40 Kg pada tahap ini).
+5. Klik "Simpan Aktivitas".
+6. VERIFIKASI PADA HALAMAN DETAIL:
+   * Card Tahap "Ayak": Susut 70 Kg (7.0%).
+   * Card Tahap "Crusher": Susut 40 Kg (4.3%).
+   * Card Header Penyusutan (atas):
+     - Total Susut: 110 Kg (hasil akumulasi 70 Kg + 40 Kg).
+     - Persentase: 5.7% (dari total input terverifikasi 1.930 Kg).
+7. VERIFIKASI DI HALAMAN INDEX (index.php):
+   * Card Header "Akumulasi Penyusutan" otomatis ter-update menjadi 110 Kg.
+   * Kolom Penyusutan batch tersebut ter-update menjadi 110 Kg (5.7%).
+
+--------------------------------------------------------------------------------
+SKENARIO 4: PENGUJIAN KONDISI TANPA DATA (BELUM DIKETAHUI)
+--------------------------------------------------------------------------------
+Tujuan: Memastikan sistem menampilkan status fallback "Belum Diketahui" dengan
+ramah jika data perbandingan belum tersedia.
+
+Langkah-langkah:
+1. Buka index.php lalu klik "Mulai Produksi" untuk membuat batch baru (metode Belum Tertimbang atau Tertimbang).
+2. Langsung buka halaman Detail Produksi batch baru tersebut tanpa mencatat aktivitas apapun.
+3. HASIL YANG DIHARAPKAN:
+   * Card Header Detail: Kotak abu-abu berikon tanda tanya bertuliskan "Belum Diketahui" (keterangan: "Belum ada data input dan output yang bisa dibandingkan").
+   * Bagian "Ringkasan Penyusutan Per Tahap" tidak menampilkan card kosong/error.
+   * Pada index.php: Kolom penyusutan bertuliskan teks abu-abu "Belum Diketahui".
+
+--------------------------------------------------------------------------------
+SKENARIO 5: PENGUJIAN INDIKATOR PERINGATAN "TAHAP BELUM OUTPUT"
+--------------------------------------------------------------------------------
+Tujuan: Memastikan pengguna diberi tahu jika sebagian tahap sudah dihitung tapi
+masih ada tahap lain yang belum diisi hasil timbangnya.
+
+Langkah-langkah:
+1. Pada batch yang sudah memiliki tahap terverifikasi, catat 1 aktivitas baru di tahap berikutnya (misal: "Blending").
+2. Isi Input: 800 Kg, tetapi Output: KOSONG.
+3. Klik "Simpan Aktivitas".
+4. HASIL YANG DIHARAPKAN:
+   * Card Header Detail tetap menampilkan total susut yang sudah terverifikasi (110 Kg), namun di bawahnya muncul catatan warna oranye:
+     "⚠ Ada tahap belum diisi output".
+   * Pada Bagian "Ringkasan Penyusutan Per Tahap":
+     - Tetap HANYA menampilkan card untuk tahap yang sudah ada penyusutan (Ayak & Crusher).
+     - Tahap Blending yang belum ada output TIDAK menampilkan card (sesuai aturan: card keluar hanya ketika ada penyusutan).
+   * Pada Card Header index.php: Tampil catatan "⚠ Ada tahap belum output".
+
+================================================================================
+CHECKLIST PENGUJIAN AKHIR (CENTANG UNTUK MEMASTIKAN FITUR LOLOS UJI)
+================================================================================
+[ ] Live susut pada modal Catat Aktivitas (Susut, Surplus, Pas, Hidden).
+[ ] Live susut pada modal Edit Aktivitas berfungsi saat nilai diubah.
+[ ] Kasus lintas hari: input disimpan kemarin, output diedit hari ini, susut langsung terhitung.
+[ ] Card Ringkasan Penyusutan Per Tahap HANYA muncul ketika ada tahap yang memiliki penyusutan (jika tidak ada penyusutan, card tidak muncul).
+[ ] Card Header di detail-harian.php menampilkan nilai akumulasi dan status "Belum Diketahui" jika belum ada output.
+[ ] Card Header di index.php menampilkan total susut dari semua batch aktif atau "Belum Diketahui".
+[ ] Kolom Penyusutan pada tabel index.php menampilkan nilai susut atau status "Menunggu Output".
+[ ] Baris Footer tabel (Grand Total) di index.php menjumlahkan akumulasi susut dengan benar.
+[ ] Tidak ada error PHP (0 warning / notice).
+================================================================================

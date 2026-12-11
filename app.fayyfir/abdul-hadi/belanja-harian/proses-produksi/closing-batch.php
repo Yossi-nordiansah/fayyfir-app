@@ -29,9 +29,9 @@ try {
     }
 
     // Check if group level closing or single batch closing
-    // is_group_closing hanya TRUE untuk metode belum_tertimbang
+    // Jika ada kode_produksi, closing dilakukan secara spesifik per batch produksi tersebut
     $is_group_closing = false;
-    if ($target_id_pembelian > 0) {
+    if (empty($kode_produksi) && $target_id_pembelian > 0) {
         $resMethod = $conn->query("SELECT metode_produksi FROM bb_proses_detail WHERE id_pembelian = $target_id_pembelian LIMIT 1");
         if ($resMethod && $rM = $resMethod->fetch_assoc()) {
             if ($rM['metode_produksi'] === 'belum_tertimbang') {
@@ -40,203 +40,149 @@ try {
         }
     }
 
-    if ($is_group_closing && $target_id_pembelian > 0) {
-        // ===== CLOSING UNTUK KELOMPOK BELUM TERTIMBANG =====
-        $id_penampungan_target = 0;
-        $resPen = $conn->query("SELECT id_penampungan FROM bb_penampungan_detail WHERE id_pembelian = $target_id_pembelian LIMIT 1");
-        if ($resPen && $rP = $resPen->fetch_assoc()) {
-            $id_penampungan_target = (int)$rP['id_penampungan'];
-        }
+    // ==============================================================
+    // AKHIR PRODUKSI & HITUNG HPP BERSIH (GUDANG HABIS)
+    // 1. Seluruh sisa bahan di gudang otomatis diserap jadi penyusutan (stok gudang 0 Kg)
+    // 2. Residu hanya menanggung modal bahan mentah dasarnya
+    // 3. Seluruh beban produksi batch (bahan bersih + upah + overhead) 100% dibebankan ke Produk Utama (Briket)
+    // ==============================================================
+    $escKp = $conn->real_escape_string($kode_produksi);
+    $wherePd = !empty($kode_produksi) ? "pd.kode_produksi = '$escKp'" : "pd.id_pembelian = $target_id_pembelian";
+    $whereSimple = !empty($kode_produksi) ? "kode_produksi = '$escKp'" : "id_pembelian = $target_id_pembelian";
 
-        if ($id_penampungan_target > 0) {
-            $resPa = $conn->query("
-                SELECT SUM(pa.berat_awal) as total_berat_awal, SUM(pa.berat_awal * pa.harga_per_kg) as total_raw_cost 
-                FROM bb_pembelian_awal pa 
-                JOIN bb_penampungan_detail pnd ON pnd.id_pembelian = pa.id 
-                WHERE pnd.id_penampungan = $id_penampungan_target
-            ");
-            $rowPa = $resPa ? $resPa->fetch_assoc() : null;
-            $total_raw_intake = (float)($rowPa['total_berat_awal'] ?? 0);
-            $total_raw_cost   = (float)($rowPa['total_raw_cost'] ?? 0);
+    // 1. Ambil Total Bahan Mentah Masuk (Intake) & Total Modal Bahan Baku
+    $sqlRaw = "
+        SELECT 
+            SUM(pd.berat_masuk) as total_raw_intake,
+            SUM(pd.berat_masuk * COALESCE(wac.wac_harga, CASE WHEN c.id IS NOT NULL AND c.selling_price > 0 THEN c.selling_price WHEN pd.hpp_temporary > 0 THEN pd.hpp_temporary ELSE pa.harga_per_kg END)) as total_raw_cost
+        FROM bb_proses_detail pd
+        JOIN bb_pembelian_awal pa ON pd.id_pembelian = pa.id
+        LEFT JOIN containers c ON c.id = COALESCE(pd.id_kontainer, pa.id_kontainer)
+        LEFT JOIN (
+            SELECT pnd.id_penampungan, SUM(pnd.berat_masuk * pa2.harga_per_kg) / SUM(pnd.berat_masuk) as wac_harga
+            FROM bb_penampungan_detail pnd
+            JOIN bb_pembelian_awal pa2 ON pa2.id = pnd.id_pembelian
+            GROUP BY pnd.id_penampungan
+        ) wac ON wac.id_penampungan = pd.id_penampungan
+        WHERE $wherePd AND pd.tahap_ke = 0 AND pd.status = 'aktif'
+    ";
+    $resRaw = $conn->query($sqlRaw);
+    $rowRaw = $resRaw ? $resRaw->fetch_assoc() : null;
+    $total_raw_intake = (float)($rowRaw['total_raw_intake'] ?? 0);
+    $total_raw_cost   = (float)($rowRaw['total_raw_cost'] ?? 0);
 
-            if ($total_raw_intake <= 0) {
-                throw new Exception("Data input mentah awal penampungan tidak ditemukan.");
-            }
-
-            $sqlOutGroup = "
-                SELECT SUM(pd.berat_keluar) as total_final_output
-                FROM bb_proses_detail pd
-                JOIN (
-                    SELECT COALESCE(kode_produksi, CONCAT('SINGLE-', id_pembelian)) as bk, MAX(tahap_ke) as max_t
-                    FROM bb_proses_detail
-                    WHERE id_penampungan = $id_penampungan_target AND status = 'aktif'
-                    GROUP BY bk
-                ) last_t ON COALESCE(pd.kode_produksi, CONCAT('SINGLE-', pd.id_pembelian)) = last_t.bk AND pd.tahap_ke = last_t.max_t
-                WHERE pd.id_penampungan = $id_penampungan_target AND pd.status = 'aktif' AND pd.tahap_ke > 0
-            ";
-            $resOutG = $conn->query($sqlOutGroup);
-            $total_final_output = (float)($resOutG ? $resOutG->fetch_assoc()['total_final_output'] : 0);
-
-            $penyusutan_final = max(0, round($total_raw_intake - $total_final_output, 2));
-            $hpp_final = ($total_final_output > 0) ? round($total_raw_cost / $total_final_output, 2) : 0;
-
-            $stmtUpdG = $conn->prepare("
-                UPDATE bb_proses_detail 
-                SET status_batch = 'closed', 
-                    hpp_final = ?, 
-                    penyusutan_final = ?, 
-                    closed_at = NOW()
-                WHERE id_penampungan = ? AND status = 'aktif'
-            ");
-            $stmtUpdG->bind_param("ddi", $hpp_final, $penyusutan_final, $id_penampungan_target);
-            $stmtUpdG->execute();
-
-            // Update status selesai_siap_jual: hanya jika sisa stok penampungan sudah habis sepenuhnya
-            // (seluruh berat_masuk dari penampungan sudah habis terpakai produksi)
-            $conn->query("UPDATE bb_pembelian_awal pa JOIN bb_penampungan_detail pnd ON pnd.id_pembelian = pa.id SET pa.status = 'selesai_siap_jual' WHERE pnd.id_penampungan = $id_penampungan_target");
-        } else {
-            $resPa = $conn->query("SELECT berat_awal, harga_per_kg FROM bb_pembelian_awal WHERE id = $target_id_pembelian");
-            $rowPa = $resPa ? $resPa->fetch_assoc() : null;
-            $total_raw_intake = (float)($rowPa['berat_awal'] ?? 0);
-            $harga_per_kg     = (float)($rowPa['harga_per_kg'] ?? 0);
-            $total_raw_cost   = $total_raw_intake * $harga_per_kg;
-
-            if ($total_raw_intake <= 0) {
-                throw new Exception("Data input mentah awal pembelian tidak ditemukan.");
-            }
-
-            // Sum output dari tahap TERAKHIR setiap sub-batch aktif di kelompok ini
-            $sqlOutGroup = "
-                SELECT SUM(pd.berat_keluar) as total_final_output
-                FROM bb_proses_detail pd
-                JOIN (
-                    SELECT COALESCE(kode_produksi, CONCAT('SINGLE-', id_pembelian)) as bk, MAX(tahap_ke) as max_t
-                    FROM bb_proses_detail
-                    WHERE id_pembelian = ? AND status = 'aktif'
-                    GROUP BY bk
-                ) last_t ON COALESCE(pd.kode_produksi, CONCAT('SINGLE-', pd.id_pembelian)) = last_t.bk AND pd.tahap_ke = last_t.max_t
-                WHERE pd.id_pembelian = ? AND pd.status = 'aktif' AND pd.tahap_ke > 0
-            ";
-            $stmtOutG = $conn->prepare($sqlOutGroup);
-            $stmtOutG->bind_param("ii", $target_id_pembelian, $target_id_pembelian);
-            $stmtOutG->execute();
-            $total_final_output = (float)($stmtOutG->get_result()->fetch_assoc()['total_final_output'] ?? 0);
-
-            $penyusutan_final = max(0, round($total_raw_intake - $total_final_output, 2));
-            $hpp_final = ($total_final_output > 0) ? round($total_raw_cost / $total_final_output, 2) : 0;
-
-            // Update seluruh riwayat sub-batch di kelompok id_pembelian ini
-            $stmtUpdG = $conn->prepare("
-                UPDATE bb_proses_detail 
-                SET status_batch = 'closed', 
-                    hpp_final = ?, 
-                    penyusutan_final = ?, 
-                    closed_at = NOW()
-                WHERE id_pembelian = ? AND status = 'aktif'
-            ");
-            $stmtUpdG->bind_param("ddi", $hpp_final, $penyusutan_final, $target_id_pembelian);
-            $stmtUpdG->execute();
-
-            // Hanya selesai_siap_jual jika sisa stok benar-benar habis (berat_awal - total terpakai <= 0)
-            $conn->query("
-                UPDATE bb_pembelian_awal pa
-                LEFT JOIN (
-                    SELECT id_pembelian, SUM(berat_masuk) AS terpakai_prod
-                    FROM bb_proses_detail
-                    WHERE tahap_ke = 0 AND id_penampungan IS NULL AND status != 'batal'
-                    GROUP BY id_pembelian
-                ) pd_agg ON pd_agg.id_pembelian = pa.id
-                LEFT JOIN (
-                    SELECT id_pembelian, SUM(berat_masuk) AS terpakai_penampungan
-                    FROM bb_penampungan_detail
-                    GROUP BY id_pembelian
-                ) pnd_agg ON pnd_agg.id_pembelian = pa.id
-                SET pa.status = 'selesai_siap_jual'
-                WHERE pa.id = $target_id_pembelian
-                AND (pa.berat_awal - COALESCE(pd_agg.terpakai_prod, 0) - COALESCE(pnd_agg.terpakai_penampungan, 0)) <= 0
-            ");
-        }
-    } else {
-        // ===== CLOSING UNTUK SINGLE BATCH TERTIMBANG =====
-        $sqlRaw = "
-            SELECT 
-                SUM(pd.berat_masuk) as total_raw_intake,
-                SUM(pd.berat_masuk * COALESCE(wac.wac_harga, pa.harga_per_kg)) as total_raw_cost
-            FROM bb_proses_detail pd
-            JOIN bb_pembelian_awal pa ON pd.id_pembelian = pa.id
-            LEFT JOIN (
-                SELECT pnd.id_penampungan, SUM(pnd.berat_masuk * pa2.harga_per_kg) / SUM(pnd.berat_masuk) as wac_harga
-                FROM bb_penampungan_detail pnd
-                JOIN bb_pembelian_awal pa2 ON pa2.id = pnd.id_pembelian
-                GROUP BY pnd.id_penampungan
-            ) wac ON wac.id_penampungan = pd.id_penampungan
-            WHERE pd.kode_produksi = ? AND pd.tahap_ke = 0 AND pd.status = 'aktif'
-        ";
-        $stmtRaw = $conn->prepare($sqlRaw);
-        $stmtRaw->bind_param("s", $kode_produksi);
-        $stmtRaw->execute();
-        $rowRaw = $stmtRaw->get_result()->fetch_assoc();
-        $total_raw_intake = (float)($rowRaw['total_raw_intake'] ?? 0);
-        $total_raw_cost   = (float)($rowRaw['total_raw_cost'] ?? 0);
-
-        if ($total_raw_intake <= 0) {
-            throw new Exception("Data input mentah awal tidak ditemukan.");
-        }
-
-        $sqlMaxStage = "SELECT MAX(tahap_ke) as max_stage FROM bb_proses_detail WHERE kode_produksi = ? AND status = 'aktif'";
-        $stmtMax = $conn->prepare($sqlMaxStage);
-        $stmtMax->bind_param("s", $kode_produksi);
-        $stmtMax->execute();
-        $max_stage = (int)($stmtMax->get_result()->fetch_assoc()['max_stage'] ?? 0);
-
-        $sqlOut = "SELECT SUM(berat_keluar) as total_final_output FROM bb_proses_detail WHERE kode_produksi = ? AND tahap_ke = ? AND status = 'aktif'";
-        $stmtOut = $conn->prepare($sqlOut);
-        $stmtOut->bind_param("si", $kode_produksi, $max_stage);
-        $stmtOut->execute();
-        $total_final_output = (float)($stmtOut->get_result()->fetch_assoc()['total_final_output'] ?? 0);
-
-        $penyusutan_final = max(0, round($total_raw_intake - $total_final_output, 2));
-        $hpp_final = ($total_final_output > 0) ? round($total_raw_cost / $total_final_output, 2) : 0;
-
-        $sqlUpdate = "
-            UPDATE bb_proses_detail 
-            SET status_batch = 'closed', 
-                hpp_final = ?, 
-                penyusutan_final = ?, 
-                closed_at = NOW()
-            WHERE kode_produksi = ? AND status = 'aktif'
-        ";
-        $stmtUpd = $conn->prepare($sqlUpdate);
-        $stmtUpd->bind_param("dds", $hpp_final, $penyusutan_final, $kode_produksi);
-        $stmtUpd->execute();
-
-        $conn->query("
-            UPDATE bb_pembelian_awal pa
-            LEFT JOIN (
-                SELECT id_pembelian, SUM(berat_masuk) AS terpakai_prod
-                FROM bb_proses_detail
-                WHERE tahap_ke = 0 AND id_penampungan IS NULL AND status != 'batal'
-                GROUP BY id_pembelian
-            ) pd_agg ON pd_agg.id_pembelian = pa.id
-            LEFT JOIN (
-                SELECT id_pembelian, SUM(berat_masuk) AS terpakai_penampungan
-                FROM bb_penampungan_detail
-                GROUP BY id_pembelian
-            ) pnd_agg ON pnd_agg.id_pembelian = pa.id
-            SET pa.status = 'selesai_siap_jual'
-            WHERE pa.id IN (
-                SELECT DISTINCT id_pembelian FROM bb_proses_detail WHERE kode_produksi = '$kode_produksi'
-            )
-            AND (pa.berat_awal - COALESCE(pd_agg.terpakai_prod, 0) - COALESCE(pnd_agg.terpakai_penampungan, 0)) <= 0
+    // Fallback jika tahap 0 belum tersimpan atau batch bersumber dari pembelian awal
+    if ($total_raw_intake <= 0 && $target_id_pembelian > 0) {
+        $resPaFb = $conn->query("
+            SELECT pa.berat_awal, COALESCE(c.selling_price, pa.harga_per_kg, 0) as effective_price
+            FROM bb_pembelian_awal pa
+            LEFT JOIN containers c ON c.id = pa.id_kontainer
+            WHERE pa.id = $target_id_pembelian
         ");
+        if ($resPaFb && $rFb = $resPaFb->fetch_assoc()) {
+            $total_raw_intake = (float)$rFb['berat_awal'];
+            $total_raw_cost   = $total_raw_intake * (float)$rFb['effective_price'];
+        }
     }
+
+    if ($total_raw_intake <= 0) {
+        throw new Exception("Data input mentah awal tidak ditemukan untuk batch ini.");
+    }
+
+    $wac_dasar = ($total_raw_intake > 0) ? ($total_raw_cost / $total_raw_intake) : 0.0;
+
+    // 2. Ambil Rekap Output Produk Akhir (Residu vs Produk Utama / Briket)
+    $sqlOut = "
+        SELECT pf.nama_produk, SUM(pf.jumlah_kg) as total_kg
+        FROM bb_produksi_harian_final pf
+        WHERE $whereSimple
+        GROUP BY pf.nama_produk
+    ";
+    $resOut = $conn->query($sqlOut);
+
+    $total_residu_kg = 0.0;
+    $total_residu_cost = 0.0;
+    $total_briket_kg = 0.0;
+    $briket_names = [];
+
+    if ($resOut && $resOut->num_rows > 0) {
+        while ($rf = $resOut->fetch_assoc()) {
+            $pName = trim($rf['nama_produk']);
+            $kg = (float)$rf['total_kg'];
+            $isRes = (stripos($pName, 'residu') !== false || stripos($pName, 'abu') !== false || stripos($pName, 'sampah') !== false);
+            if ($isRes) {
+                $total_residu_kg += $kg;
+                $total_residu_cost += ($kg * $wac_dasar);
+            } else {
+                $total_briket_kg += $kg;
+                $briket_names[] = $pName;
+            }
+        }
+    }
+
+    // Fallback output jika belum dicatat di tabel final tapi ada di bb_proses_detail tahap akhir
+    if ($total_briket_kg <= 0) {
+        $sqlMaxStage = "SELECT MAX(tahap_ke) as max_stage FROM bb_proses_detail WHERE $whereSimple AND status = 'aktif'";
+        $resMax = $conn->query($sqlMaxStage);
+        $max_stage = (int)($resMax ? $resMax->fetch_assoc()['max_stage'] ?? 0 : 0);
+
+        if ($max_stage > 0) {
+            $sqlOutPd = "SELECT SUM(berat_keluar) as total_out FROM bb_proses_detail WHERE $whereSimple AND tahap_ke = $max_stage AND status = 'aktif'";
+            $resOutPd = $conn->query($sqlOutPd);
+            $total_briket_kg = (float)($resOutPd ? $resOutPd->fetch_assoc()['total_out'] ?? 0 : 0);
+            $briket_names[] = 'Briket / Produk Utama';
+        }
+    }
+
+    // 3. Ambil Total Upah Tenaga Kerja Batch Ini
+    $sqlUpah = "SELECT COALESCE(SUM(upah_diterima), 0) as total_upah FROM bb_proses_karyawan WHERE $whereSimple";
+    $resUpah = $conn->query($sqlUpah);
+    $total_upah = (float)($resUpah ? $resUpah->fetch_assoc()['total_upah'] ?? 0 : 0);
+
+    // 4. Ambil Total Pengeluaran Lain / Overhead / Bahan Tambahan Batch Ini
+    $sqlOvh = "SELECT COALESCE(SUM(total_biaya), 0) as total_ovh FROM bb_produksi_pengeluaran_lain WHERE $whereSimple";
+    $resOvh = $conn->query($sqlOvh);
+    $total_overhead = (float)($resOvh ? $resOvh->fetch_assoc()['total_ovh'] ?? 0 : 0);
+
+    // 5. Hitung Beban Produksi Murni Produk Utama (Briket) & HPP Bersih
+    // Sisa modal bahan baku setelah dikurangi nilai residu dibebankan 100% ke briket
+    $modal_bahan_briket = max(0.0, $total_raw_cost - $total_residu_cost);
+    // Seluruh upah dan overhead batch dibebankan hanya pada proses briket
+    $total_biaya_briket = $modal_bahan_briket + $total_upah + $total_overhead;
+    $hpp_final_briket = ($total_briket_kg > 0) ? round($total_biaya_briket / $total_briket_kg, 2) : 0.0;
+
+    // Hitung total penyusutan aktual (selisih input mentah dengan seluruh hasil fisik yang keluar)
+    $penyusutan_final = max(0.0, round($total_raw_intake - $total_briket_kg - $total_residu_kg, 2));
+
+    // 6. Update bb_proses_detail: Tandai status closed, simpan HPP final bersih & susut aktual
+    $stmtUpd = $conn->prepare("
+        UPDATE bb_proses_detail 
+        SET status_batch = 'closed', 
+            hpp_final = ?, 
+            penyusutan_final = ?, 
+            closed_at = NOW()
+        WHERE $whereSimple AND status = 'aktif'
+    ");
+    $stmtUpd->bind_param("dd", $hpp_final_briket, $penyusutan_final);
+    $stmtUpd->execute();
+
+    // 7. Update bb_pembelian_awal: Karena gudang habis, status pembelian/sumber bahan terkait diubah jadi selesai_siap_jual (stok 0)
+    $conn->query("
+        UPDATE bb_pembelian_awal pa
+        SET pa.status = 'selesai_siap_jual'
+        WHERE pa.id IN (
+            SELECT DISTINCT id_pembelian FROM bb_proses_detail WHERE $whereSimple
+        )
+    ");
 
     $conn->commit();
 
     $pct_susut = ($total_raw_intake > 0) ? round(($penyusutan_final / $total_raw_intake) * 100, 1) : 0;
-    $batch_label = $kode_produksi ?: ("ID #" . $id_pembelian_fallback);
-    $_SESSION['success'] = "✅ Closing Batch $batch_label Berhasil! HPP Final Revaluasi: Rp " . number_format($hpp_final, 0, ',', '.') . "/Kg (Total Susut Aktual: " . number_format($penyusutan_final, 0, ',', '.') . " Kg / $pct_susut%).";
-    $_SESSION['closing_detail_url'] = "detail-penyusutan.php?id=" . $id_pembelian_fallback . ($kode_produksi ? "&kode_produksi=" . urlencode($kode_produksi) : "");
+    $batch_label = $kode_produksi ?: ("ID #" . $target_id_pembelian);
+    $label_produk = !empty($briket_names) ? implode(', ', array_unique($briket_names)) : 'Briket / Produk Utama';
+
+    $_SESSION['success'] = "✅ Akhir Produksi Berhasil! Batch $batch_label telah ditutup & gudang diserap tuntas (Sisa Gudang 0 Kg). HPP Bersih $label_produk: Rp " . number_format($hpp_final_briket, 0, ',', '.') . "/Kg (Total Susut Aktual: " . number_format($penyusutan_final, 0, ',', '.') . " Kg / $pct_susut%).";
+    $_SESSION['closing_detail_url'] = "detail-penyusutan.php?id=" . $target_id_pembelian . ($kode_produksi ? "&kode_produksi=" . urlencode($kode_produksi) : "");
 
 } catch (Exception $e) {
     $conn->rollback();

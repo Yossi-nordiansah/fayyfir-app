@@ -84,6 +84,14 @@ while ($op = $query_op->fetch_assoc()) {
   $operasional_per_bulan[$periode_key] = ($operasional_per_bulan[$periode_key] ?? 0) + $jumlah;
 }
 
+// Laba bersih (setelah PPh 0,25%)
+foreach ($laba_kotor_per_bulan as $periode_key => $laba_kotor) {
+  $operasional = $operasional_per_bulan[$periode_key] ?? 0;
+  $laba_sebelum_pph = $laba_kotor - $operasional;
+  $pph = $laba_sebelum_pph > 0 ? ($laba_sebelum_pph * 0.0025) : 0.0;
+  $laba_bersih_per_bulan[$periode_key] = $laba_sebelum_pph - $pph;
+}
+
 // Ambil filter tahun dari GET, default ke tahun ini
 $filter_tahun = isset($_GET['tahun']) && $_GET['tahun'] !== '' ? intval($_GET['tahun']) : intval(date('Y'));
 

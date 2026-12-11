@@ -20,23 +20,29 @@ $query = "
 $result = $conn->query($query);    
 
 // Ambil nomor urut terakhir
-$q_last_number = $conn->query("SELECT MAX(number) AS last_number FROM containers");
-$row_last = $q_last_number->fetch_assoc();
-$last_number = $row_last['last_number'] ?? 0;  
+$q_last_number = $conn->query("SELECT number AS last_number FROM containers WHERE number IS NOT NULL AND number != '' ORDER BY id DESC LIMIT 1");
+$row_last = $q_last_number ? $q_last_number->fetch_assoc() : null;
+$last_number = $row_last['last_number'] ?? '-';  
 
 if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST['nomor_urut'], $_POST['container_id'])) {  
-    $nomor_urut = intval($_POST['nomor_urut']);  
-    $container_id = intval($_POST['container_id']);  
+    $nomor_urut = trim($_POST['nomor_urut'] ?? '');  
+    $container_id = intval($_POST['container_id'] ?? 0);  
 
-    // Validasi agar nomor tidak mundur
-    if ($nomor_urut < $last_number) {
+    if ($container_id <= 0 || $nomor_urut === '') {
+        $_SESSION["status_pesan"] = "Nomor urut kontainer tidak boleh kosong";
+        header("Location: full.php");
+        exit();
+    }
+
+    // Validasi agar nomor tidak mundur jika keduanya berupa angka murni
+    if (ctype_digit($nomor_urut) && is_numeric($last_number) && intval($nomor_urut) < intval($last_number)) {
         $_SESSION["status_pesan"] = "Nomor urut tidak boleh lebih kecil dari $last_number";
         header("Location: full.php");
         exit();
     }
 
     $stmt = $conn->prepare("UPDATE containers SET number = ? WHERE id = ?");  
-    $stmt->bind_param("ii", $nomor_urut, $container_id);  
+    $stmt->bind_param("si", $nomor_urut, $container_id);  
 
     if ($stmt->execute()) {  
         header("Location: riwayat-kontainer?id=$container_id");  
@@ -111,9 +117,9 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST['nomor_urut'], $_POST[
     <form id="formNomorUrut" method="POST">  
       <div class="mb-4">  
         <label class="block mb-1">Nomor Urut</label>  
-        <input type="number" name="nomor_urut" id="nomorUrutInput" required class="w-full border rounded px-3 py-2">  
+        <input type="text" name="nomor_urut" id="nomorUrutInput" required placeholder="Contoh: 12, KTR-01, dll" class="w-full border rounded px-3 py-2">  
         <!-- Tambahan teks merah -->
-        <p class="text-xs text-red-500 mt-1">Nomor terakhir adalah <?= (int)$last_number ?></p>
+        <p class="text-xs text-red-500 mt-1">Nomor terakhir adalah <?= htmlspecialchars($last_number) ?></p>
       </div>  
       <input type="hidden" name="container_id" id="containerIdInput">  
       <div class="flex justify-end space-x-2">  
@@ -127,17 +133,20 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST['nomor_urut'], $_POST[
 
 <script>  
 // Ambil nomor terakhir dari PHP
-const lastNumber = <?= (int)$last_number ?>;  
+const lastNumber = <?= json_encode((string)$last_number) ?>;  
 
 function openModal(containerId) {  
   document.getElementById('modalNomorUrut').classList.remove('hidden');  
   document.getElementById('containerIdInput').value = containerId;  
   document.getElementById('isiKembaliBtn').href = "ubah-status-draft.php?id=" + containerId;  
 
-  // isi field dengan nomor berikutnya
+  // isi field dengan nomor berikutnya jika nomor terakhir angka murni
   const input = document.getElementById('nomorUrutInput');  
-  input.value = lastNumber + 1;  
-  input.min = lastNumber; // validasi agar tidak bisa lebih kecil dari nomor terakhir
+  if (lastNumber !== '' && lastNumber !== '-' && !isNaN(lastNumber) && !isNaN(parseFloat(lastNumber))) {
+    input.value = parseInt(lastNumber, 10) + 1;
+  } else {
+    input.value = '';
+  }
 }  
 
 function closeModal() {  

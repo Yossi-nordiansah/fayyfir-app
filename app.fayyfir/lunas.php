@@ -71,7 +71,7 @@ SELECT c.*, p.name AS product_name
 FROM containers c
 LEFT JOIN products p ON c.product_id = p.id
 WHERE c.status = 'lunas'
-ORDER BY c.number ASC
+ORDER BY CAST(c.number AS UNSIGNED) ASC, c.number ASC
 ";
 
 $result = $conn->query($query);

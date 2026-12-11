@@ -255,7 +255,7 @@ include "../partials/navbar.php";
               <th class="px-6 py-3 font-semibold">#</th>
               <th class="px-6 py-3 font-semibold">Tanggal</th>
               <th class="px-6 py-3 font-semibold">Batch</th>
-              <th class="px-6 py-3 font-semibold">Supplier</th>
+              <th class="px-6 py-3 font-semibold">Sumber Bahan</th>
               <th class="px-6 py-3 font-semibold">Bahan</th>
               <th class="px-6 py-3 font-semibold text-center">Satuan</th>
               <th class="px-6 py-3 font-semibold text-center">Berat</th>
@@ -317,7 +317,13 @@ include "../partials/navbar.php";
                 <td class="px-6 py-3 font-medium text-gray-800"><?= $no++ ?></td>
                 <td class="px-6 py-3"><?= htmlspecialchars(format_tanggal($row['tanggal_pembelian'])) ?></td>
                 <td class="px-6 py-3"><?= htmlspecialchars($row["kode_batch"] ?? "-") ?></td>
-                <td class="px-6 py-3"><?= htmlspecialchars($row["supplier_nama"] ?? "-") ?></td>
+                <td class="px-6 py-3">
+                  <?php if (($row['sumber_bahan'] ?? 'supplier') === 'truk'): ?>
+                    <span class="inline-flex items-center gap-1 px-2 py-0.5 bg-indigo-100 text-indigo-700 rounded-full text-xs font-bold">🚛 <?= htmlspecialchars($row['truk_no_plat'] ?? 'Truk') ?></span>
+                  <?php else: ?>
+                    <span class="inline-flex items-center gap-1 px-2 py-0.5 bg-emerald-100 text-emerald-700 rounded-full text-xs font-bold">🏪 <?= htmlspecialchars($row['supplier_nama'] ?? '-') ?></span>
+                  <?php endif; ?>
+                </td>
                 <td class="px-6 py-3"><?= htmlspecialchars($row["bahan_nama"] ?? "-") ?></td>
                 <td class="px-6 py-3 text-center"><?= htmlspecialchars($row["bahan_satuan"] ?? "-") ?></td>
                 <td class="px-6 py-3 text-center"><?= number_format($berat_awal, 0, ',', '.') ?></td>

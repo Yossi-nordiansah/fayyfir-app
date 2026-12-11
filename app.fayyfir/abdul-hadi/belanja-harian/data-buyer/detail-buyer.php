@@ -57,7 +57,7 @@ include "../partials/navbar.php";
     class="max-w-3xl mx-auto bg-white rounded-2xl shadow-md border border-gray-100 hover:shadow-lg transition-all duration-200">
     <div class="p-6 sm:p-8">
       <!-- Header Card -->
-      <div class="flex items-center justify-between border-b pb-4 mb-6">
+      <div class="flex flex-wrap items-center justify-between gap-3 border-b pb-4 mb-6">
         <div class="flex items-center gap-3">
           <div
             class="w-10 h-10 rounded-xl bg-indigo-100 flex items-center justify-center text-indigo-600 font-bold text-lg">
@@ -68,38 +68,77 @@ include "../partials/navbar.php";
             <p class="text-sm text-gray-500">Informasi lengkap buyer</p>
           </div>
         </div>
+        <?php $isIntl = (($buyer['jenis_buyer'] ?? 'domestik') === 'internasional'); ?>
+        <span class="px-3 py-1 rounded-full text-xs font-semibold <?= $isIntl ? 'bg-indigo-100 text-indigo-800' : 'bg-yellow-100 text-yellow-800' ?>">
+          <?= $isIntl ? 'Buyer Internasional' : 'Buyer Domestik' ?> &bull; <?= htmlspecialchars($buyer['mata_uang'] ?? 'IDR') ?>
+        </span>
       </div>
 
       <!-- Detail Informasi -->
-      <dl class="grid grid-cols-1 sm:grid-cols-2 gap-y-6 gap-x-10 text-sm">
+      <dl class="grid grid-cols-1 sm:grid-cols-2 gap-y-5 gap-x-10 text-sm">
         <div>
-          <dt class="text-gray-500">Nama Buyer</dt>
+          <dt class="text-gray-500">Nama Buyer / Consignee</dt>
           <dd class="text-gray-900 font-medium"><?= htmlspecialchars($buyer['nama_buyer']) ?></dd>
         </div>
 
         <div>
-          <dt class="text-gray-500">Nomor Kontak</dt>
-          <dd class="text-gray-900 font-medium"><?= htmlspecialchars($buyer['kontak']) ?></dd>
+          <dt class="text-gray-500">PIC / Contact Person</dt>
+          <dd class="text-gray-900 font-medium"><?= htmlspecialchars(!empty($buyer['pic_name']) ? $buyer['pic_name'] : '-') ?></dd>
         </div>
 
         <div>
-          <dt class="text-gray-500">Alamat</dt>
-          <dd class="text-gray-900 font-medium"><?= htmlspecialchars($buyer['alamat']) ?></dd>
+          <dt class="text-gray-500">Nomor Kontak / WhatsApp</dt>
+          <dd class="text-gray-900 font-medium"><?= htmlspecialchars(($buyer['kontak'] ?? '') !== '' ? $buyer['kontak'] : '-') ?></dd>
         </div>
 
-        <?php if (!empty($buyer['email'])): ?>
         <div>
           <dt class="text-gray-500">Email</dt>
-          <dd class="text-gray-900 font-medium"><?= htmlspecialchars($buyer['email']) ?></dd>
+          <dd class="text-gray-900 font-medium"><?= htmlspecialchars(!empty($buyer['email']) ? $buyer['email'] : '-') ?></dd>
+        </div>
+
+        <div>
+          <dt class="text-gray-500">Mata Uang Default</dt>
+          <dd class="text-gray-900 font-medium"><?= htmlspecialchars($buyer['mata_uang'] ?? 'IDR') ?></dd>
+        </div>
+
+        <div>
+          <dt class="text-gray-500"><?= $isIntl ? 'Tax ID / CR / Import License' : 'NPWP / NIK' ?></dt>
+          <dd class="text-gray-900 font-medium"><?= htmlspecialchars(!empty($buyer['tax_id']) ? $buyer['tax_id'] : '-') ?></dd>
+        </div>
+
+        <?php if ($isIntl): ?>
+        <div>
+          <dt class="text-gray-500">Negara Tujuan</dt>
+          <dd class="text-gray-900 font-medium"><?= htmlspecialchars(!empty($buyer['negara']) ? $buyer['negara'] : '-') ?></dd>
+        </div>
+
+        <div>
+          <dt class="text-gray-500">Pelabuhan / Tempat Tujuan</dt>
+          <dd class="text-gray-900 font-medium"><?= htmlspecialchars(!empty($buyer['pelabuhan_tujuan']) ? $buyer['pelabuhan_tujuan'] : '-') ?></dd>
+        </div>
+
+        <div>
+          <dt class="text-gray-500">Incoterm Default</dt>
+          <dd class="text-gray-900 font-medium"><?= htmlspecialchars(!empty($buyer['incoterm']) ? $buyer['incoterm'] : '-') ?></dd>
+        </div>
+
+        <?php if (!empty($buyer['notifier'])): ?>
+        <div class="sm:col-span-2">
+          <dt class="text-gray-500">Notifier / Notify Party (Notifier 2)</dt>
+          <dd class="text-gray-900 font-medium whitespace-pre-line"><?= htmlspecialchars($buyer['notifier']) ?></dd>
+        </div>
+        <?php endif; ?>
+        <?php else: ?>
+        <div>
+          <dt class="text-gray-500">Kota / Provinsi Tujuan</dt>
+          <dd class="text-gray-900 font-medium"><?= htmlspecialchars(!empty($buyer['kota_provinsi']) ? $buyer['kota_provinsi'] : '-') ?></dd>
         </div>
         <?php endif; ?>
 
-        <?php if (!empty($buyer['perusahaan'])): ?>
-        <div>
-          <dt class="text-gray-500">Perusahaan</dt>
-          <dd class="text-gray-900 font-medium"><?= htmlspecialchars($buyer['perusahaan']) ?></dd>
+        <div class="sm:col-span-2">
+          <dt class="text-gray-500">Alamat Lengkap</dt>
+          <dd class="text-gray-900 font-medium whitespace-pre-line"><?= htmlspecialchars(!empty($buyer['alamat']) ? $buyer['alamat'] : '-') ?></dd>
         </div>
-        <?php endif; ?>
 
         <?php if (!empty($buyer['catatan'])): ?>
         <div class="sm:col-span-2">

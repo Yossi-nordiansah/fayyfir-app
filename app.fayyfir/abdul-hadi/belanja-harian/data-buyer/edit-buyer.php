@@ -1,7 +1,8 @@
 <?php
 session_start();
 require "../../config.php";
-$conn = $conn2; // gunakan DB alsz2632_ahadi
+require_once __DIR__ . "/_buyer_form_helper.php";
+$conn = $conn2; // gunakan DB yossinor_ahadi
 
 // Cek login
 if (!isset($_SESSION["user_id"])) {
@@ -29,27 +30,46 @@ if ($result->num_rows === 0) {
 }
 
 $buyer = $result->fetch_assoc();
+$stmt->close();
 
+$values = array_merge(buyer_default_values(), $buyer);
 $errors = [];
 $success = "";
 
 // Proses update data buyer
 if ($_SERVER["REQUEST_METHOD"] === "POST") {
-  $nama = trim($_POST["nama_buyer"]);
-  $kontak = trim($_POST["kontak"]);
-  $alamat = trim($_POST["alamat"]);
-  $catatan = trim($_POST["catatan"]);
+  $parsed = buyer_extract_and_validate($_POST);
+  $values = $parsed["data"];
+  $errors = $parsed["errors"];
 
-  // Validasi server-side
-  if (empty($nama)) $errors[] = "Nama buyer wajib diisi.";
-
-  // Update jika tidak ada error
   if (empty($errors)) {
-    $stmt = $conn->prepare("UPDATE bb_buyer SET nama_buyer=?, kontak=?, alamat=?, catatan=? WHERE id=?");
-    $stmt->bind_param("ssssi", $nama, $kontak, $alamat, $catatan, $id);
+    $stmt = $conn->prepare("
+      UPDATE bb_buyer
+      SET jenis_buyer = ?, nama_buyer = ?, pic_name = ?, kontak = ?, email = ?, alamat = ?,
+          kota_provinsi = ?, negara = ?, pelabuhan_tujuan = ?, notifier = ?, tax_id = ?,
+          mata_uang = ?, incoterm = ?, catatan = ?
+      WHERE id = ?
+    ");
+    $stmt->bind_param(
+      "ssssssssssssssi",
+      $values["jenis_buyer"],
+      $values["nama_buyer"],
+      $values["pic_name"],
+      $values["kontak"],
+      $values["email"],
+      $values["alamat"],
+      $values["kota_provinsi"],
+      $values["negara"],
+      $values["pelabuhan_tujuan"],
+      $values["notifier"],
+      $values["tax_id"],
+      $values["mata_uang"],
+      $values["incoterm"],
+      $values["catatan"],
+      $id
+    );
 
     if ($stmt->execute()) {
-      // Redirect ke index.php setelah berhasil update
       header("Location: index.php?success=1");
       exit();
     } else {
@@ -94,20 +114,24 @@ include "../partials/navbar.php";
     </div>
   <?php elseif (!empty($errors)): ?>
     <div
-      class="mb-6 flex items-center gap-3 bg-red-50 border border-red-200 text-red-800 rounded-xl p-4 shadow-sm">
-      <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5 text-red-500" fill="none" viewBox="0 0 24 24"
+      class="mb-6 flex items-start gap-3 bg-red-50 border border-red-200 text-red-800 rounded-xl p-4 shadow-sm">
+      <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5 text-red-500 mt-0.5 shrink-0" fill="none" viewBox="0 0 24 24"
         stroke-width="2" stroke="currentColor">
         <path stroke-linecap="round" stroke-linejoin="round"
           d="M12 9v2m0 4h.01M4.93 4.93l14.14 14.14M21 12a9 9 0 11-9-9" />
       </svg>
-      <span><?= htmlspecialchars(implode(", ", $errors)); ?></span>
+      <ul class="list-disc list-inside text-sm space-y-0.5">
+        <?php foreach ($errors as $err): ?>
+          <li><?= htmlspecialchars($err); ?></li>
+        <?php endforeach; ?>
+      </ul>
     </div>
   <?php endif; ?>
 
   <!-- Card Form -->
   <div
-    class="max-w-2xl mx-auto bg-white rounded-2xl shadow-md hover:shadow-lg transition-all duration-200 border border-gray-100">
-    <form method="POST" class="p-6 sm:p-8">
+    class="max-w-5xl mx-auto bg-white rounded-2xl shadow-md hover:shadow-lg transition-all duration-200 border border-gray-100">
+    <form method="POST" onsubmit="return validateBuyerForm()" class="p-6 sm:p-8">
       <div class="mb-6 border-b pb-4">
         <h2 class="text-xl font-semibold text-gray-800 flex items-center gap-2">
           <svg xmlns="http://www.w3.org/2000/svg" class="w-6 h-6 text-yellow-500" fill="none"
@@ -122,43 +146,7 @@ include "../partials/navbar.php";
         </p>
       </div>
 
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-6 mb-6">
-        <!-- Nama Buyer -->
-        <div>
-          <label class="block text-sm font-medium text-gray-700 mb-2">Nama Buyer
-            <span class="text-red-500">*</span></label>
-          <input type="text" id="nama_buyer" name="nama_buyer" required
-            value="<?= htmlspecialchars($buyer['nama_buyer']); ?>"
-            class="w-full border border-gray-300 rounded-xl px-4 py-2.5 focus:ring-2 focus:ring-yellow-400 focus:border-yellow-400 outline-none transition"
-            placeholder="Nama lengkap buyer">
-        </div>
-
-        <!-- Nomor Kontak -->
-        <div>
-          <label class="block text-sm font-medium text-gray-700 mb-2">Nomor Kontak
-            <span class="text-red-500">*</span></label>
-          <input type="text" name="kontak" id="kontak" required
-            value="<?= htmlspecialchars($buyer['kontak']); ?>"
-            class="w-full border border-gray-300 rounded-xl px-4 py-2.5 focus:ring-2 focus:ring-yellow-400 focus:border-yellow-400 outline-none transition"
-            placeholder="Nomor kontak buyer">
-        </div>
-      </div>
-
-      <!-- Alamat -->
-      <div class="mb-4">
-        <label class="block text-sm font-medium text-gray-700 mb-2">Alamat</label>
-        <textarea name="alamat" id="alamat" rows="3"
-          class="w-full border border-gray-300 rounded-xl px-4 py-2.5 focus:ring-2 focus:ring-yellow-400 focus:border-yellow-400 outline-none transition"
-          placeholder="Alamat lengkap buyer"><?= htmlspecialchars($buyer['alamat']); ?></textarea>
-      </div>
-
-      <!-- Keterangan -->
-      <div class="mb-8">
-        <label class="block text-sm font-medium text-gray-700 mb-2">Keterangan</label>
-        <textarea name="catatan" id="catatan" rows="3"
-          class="w-full border border-gray-300 rounded-xl px-4 py-2.5 focus:ring-2 focus:ring-yellow-400 focus:border-yellow-400 outline-none transition"
-          placeholder="Tambahkan keterangan"><?= htmlspecialchars($buyer['catatan']); ?></textarea>
-      </div>
+      <?php buyer_render_form_fields($values); ?>
 
       <!-- Tombol Aksi -->
       <div class="flex flex-col sm:flex-row justify-between gap-3">
@@ -183,25 +171,5 @@ include "../partials/navbar.php";
     </form>
   </div>
 </main>
-
-<!-- Validasi Client-side -->
-<script>
-function validateBuyerForm() {
-  const nama = document.getElementById("nama_buyer").value.trim();
-  const kontak = document.getElementById("kontak").value.trim();
-
-  if (!nama || !kontak) {
-    alert("Nama dan kontak wajib diisi!");
-    return false;
-  }
-
-  if (!/^[0-9+ ]*$/.test(kontak)) {
-    alert("Nomor kontak hanya boleh berisi angka dan tanda +!");
-    return false;
-  }
-
-  return true;
-}
-</script>
 
 <?php include "../partials/footer.php"; ?>

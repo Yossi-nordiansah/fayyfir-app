@@ -62,7 +62,7 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
          VALUES (?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?)"
       );
       $stmt->bind_param(
-        "ssssssiiis",
+        "ssssssiiii",
         $container_number,
         $region_name,
         $fill_date,
@@ -77,6 +77,7 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
 
       if ($stmt->execute()) {
         $new_container_id = $conn->insert_id; // ID kontainer baru
+        $stmt->close();
 
         // Cek apakah ada biaya tetap sesuai expedition (region_name)
         if (!empty($region_name)) {
@@ -99,7 +100,8 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
         header("Location: index");
         exit();
       } else {
-        $error_message = "Gagal menyimpan data kontainer: " . $stmt->error;
+        $error_message = "Gagal menyimpan data kontainer: " . ($stmt->error ?: $conn->error);
+        $stmt->close();
       }
     }
   }
